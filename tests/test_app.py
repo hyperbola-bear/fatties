@@ -1,9 +1,11 @@
+import io
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from fatties.analysis import (
     OUTPUT_SCHEMA,
@@ -22,6 +24,12 @@ from fatties.summary import week_summary
 from fatties.targets import PlanError, build_plan
 
 JPEG = b"\xff\xd8\xff\xe0" + b"0" * 100
+
+
+def real_jpeg() -> bytes:
+    data = io.BytesIO()
+    Image.new("RGB", (64, 48), "orange").save(data, "JPEG")
+    return data.getvalue()
 
 
 def settings(tmp_path: Path) -> Settings:
@@ -239,10 +247,14 @@ def test_plan_rejects_bad_inputs(change):
 # ---------- API ----------
 
 
-def test_analyze_then_save_then_day(client):
-    estimate = client.post("/api/analyze", files={"photo": ("m.jpg", JPEG, "image/jpeg")}, data={"meal_type": "lunch"})
-    assert estimate.status_code == 200, estimate.text
-    body = estimate.json()
+def test_upload_then_save_then_day(client):
+    upload = client.post("/api/drafts", files={"photo": ("m.jpg", real_jpeg(), "image/jpeg")}, data={"meal_type": "lunch"})
+    assert upload.status_code == 202, upload.text
+    assert upload.json()["status"] == "analyzing"
+    # The test client finishes background work before returning, so the estimate is ready now.
+    [draft] = client.get("/api/drafts").json()
+    assert draft["status"] == "ready" and "photo_key" not in draft
+    body = draft["result"]
     assert body["totals"]["kcal"] == 597
 
     people = client.get("/api/people").json()
@@ -256,10 +268,13 @@ def test_analyze_then_save_then_day(client):
             "eaten_at": f"{today}T12:30",
             "title": body["meal_title"],
             "items": body["items"],
+            "draft_id": draft["id"],
         },
     )
     assert saved.status_code == 201, saved.text
     assert saved.json()["eaten_on"] == today
+    assert saved.json()["has_photo"]
+    assert client.get("/api/drafts").json() == []
 
     day = client.get(f"/api/day?date={today}").json()
     polar, partner = day["people"]
@@ -298,9 +313,10 @@ def test_plan_errors_are_400(client):
     assert "below current weight" in response.json()["detail"]
 
 
-def test_analyze_rejects_a_wrong_file(client):
-    response = client.post("/api/analyze", files={"photo": ("m.png", JPEG, "image/png")})
+def test_upload_rejects_a_file_that_is_not_a_photo(client):
+    response = client.post("/api/drafts", files={"photo": ("m.jpg", JPEG, "image/jpeg")})
     assert response.status_code == 400
+    assert client.get("/api/drafts").json() == []
 
 
 def test_saving_recomputes_totals_from_items(client):
@@ -352,7 +368,10 @@ def test_sessions_reject_tampering_and_expiry():
         ("get", "/api/day"),
         ("get", "/api/week"),
         ("get", "/api/config"),
-        ("post", "/api/analyze"),
+        ("post", "/api/drafts"),
+        ("get", "/api/drafts"),
+        ("delete", "/api/drafts/1"),
+        ("get", "/api/drafts/1/photo"),
         ("post", "/api/meals"),
         ("post", "/api/plan/preview"),
         ("put", "/api/people/1/plan"),

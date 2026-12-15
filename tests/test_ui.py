@@ -89,8 +89,10 @@ def test_mobile_log_track_plan_and_widget_setup(live_app):
         expect(page.locator("#track-date")).to_have_value("2024-03-01")
 
         page.get_by_role("tab", name="Log", exact=True).click()
-        page.locator("#photo").set_input_files({"name": "meal.png", "mimeType": "image/png", "buffer": png()})
-        page.get_by_role("button", name="Estimate", exact=True).click()
+        page.locator("#photo-input").set_input_files({"name": "meal.png", "mimeType": "image/png", "buffer": png()})
+        # The upload returns at once; the estimate lands in Pending when the background analysis finishes.
+        expect(page.locator("#pending-list li")).to_have_count(1)
+        page.get_by_role("button", name="Review", exact=True).click()
         expect(page.locator("details.item")).to_have_count(3)
         first = page.locator("details.item").first
         first.locator("summary").click()
@@ -118,7 +120,8 @@ def test_mobile_log_track_plan_and_widget_setup(live_app):
         page.get_by_label("Meal name", exact=True).click()
         carbs = float(page.get_by_label("Chicken rice Carbs exact grams", exact=True).input_value())
         assert float(sugar.input_value()) <= carbs
-        page.get_by_role("button", name="Reset to estimate", exact=True).click()
+        page.get_by_text("About this estimate").click()
+        page.get_by_role("button", name="Reset everything to the estimate", exact=True).click()
         expect(protein).to_have_value("7")
         assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
         page.screenshot(path="/tmp/fatties-log-review.png", full_page=True)

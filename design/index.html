@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fatties · Log page · three looks</title>
+  <meta name="claude:search" content="Side-by-side comparison of three phone mockups of a meal-tracking app's Log page, each built with a different UI library: Ionic in iOS mode, daisyUI on Tailwind, and Basecoat (a shadcn/ui look). Each shows photo capture, a background pending queue and a compact macro editor, with notes on fit, size and trade-offs.">
+  <style>
+    :root { color-scheme: light dark; --bg: #f4f3ef; --ink: #161513; --muted: #6b6963; --card: #fff; --line: rgba(0,0,0,.09); }
+    @media (prefers-color-scheme: dark) { :root { --bg: #0f0f0e; --ink: #f0efec; --muted: #a3a19a; --card: #1a1a19; --line: rgba(255,255,255,.1); } }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+    header { max-width: 1400px; margin: 0 auto; padding: 32px 24px 8px; }
+    h1 { margin: 0 0 6px; font-size: 26px; letter-spacing: -.02em; }
+    header p { margin: 0; color: var(--muted); max-width: 70ch; }
+    .grid { max-width: 1400px; margin: 0 auto; padding: 16px 24px 48px; display: flex; flex-wrap: wrap; gap: 28px; justify-content: center; }
+    figure { margin: 0; width: 414px; max-width: 100%; display: flex; flex-direction: column; gap: 14px; }
+    .phone { width: 414px; max-width: 100%; padding: 12px; border-radius: 56px; background: #111; box-shadow: 0 0 0 2px #333 inset, 0 24px 48px -16px rgba(0,0,0,.35); }
+    .phone iframe { display: block; width: 390px; max-width: 100%; height: 844px; border: 0; border-radius: 44px; background: #fff; }
+    figcaption h2 { margin: 0; font-size: 18px; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+    figcaption h2 small { font-weight: 400; color: var(--muted); font-size: 13px; }
+    figcaption a { color: inherit; }
+    figcaption p { margin: 6px 0 0; }
+    dl { margin: 8px 0 0; display: grid; grid-template-columns: 92px 1fr; gap: 4px 10px; font-size: 14px; }
+    dt { color: var(--muted); }
+    dd { margin: 0; }
+    code { font-size: 12.5px; background: var(--line); padding: 1px 5px; border-radius: 5px; overflow-wrap: anywhere; }
+    @media (max-width: 440px) {
+      .grid { padding: 12px; }
+      .phone { padding: 0; border-radius: 0; background: none; box-shadow: none; }
+      .phone iframe { border-radius: 16px; border: 1px solid var(--line); }
+    }
+  </style>
+</head>
+<body>
+<header>
+  <h1>Fatties: the new Log page, three ways</h1>
+  <p>Same content and sample data in each mock: capture card, background Pending queue, and the compact review editor. Each one uses its library's own components and follows the system light/dark setting. Every library loads from a CDN, so the app keeps its no-build setup. Sizes are the compressed CDN bytes this mock downloads, measured in the browser.</p>
+</header>
+
+<main class="grid">
+  <figure>
+    <div class="phone"><iframe src="log-ionic.html" title="Ionic mock" loading="lazy"></iframe></div>
+    <figcaption>
+      <h2>Ionic Framework <small>@ionic/core 9.1.0, iOS mode</small></h2>
+      <p>Ionic's web components draw real iOS controls: large collapsing title, segmented person switcher, inset grouped lists, action-sheet meal picker, accordions, native-style date and time pills and a bottom tab bar. This is the closest to a native iPhone app, which suits a Home Screen PWA.</p>
+      <dl>
+        <dt>Fit</dt><dd>Best iOS feel. Ionic's dark palette (<code>palettes/dark.system.css</code>) follows the system setting. Person colours map to <code>--ion-color-primary</code> and a custom colour.</dd>
+        <dt>Cost</dt><dd>About 150 KB compressed across about 70 lazy-loaded requests (component chunks plus icon SVGs). Script-driven web components, so the page needs JS before it renders.</dd>
+        <dt>Rewrite</dt><dd>Largest. All of <code>index.html</code> becomes <code>ion-*</code> markup. <code>app.js</code> moves to Ionic events (<code>ionInput</code>, <code>ionChange</code>), shadow-DOM components and <code>ion-tabs</code>. Most of <code>style.css</code> is replaced by Ionic CSS variables.</dd>
+        <dt>CDN</dt><dd><code>cdn.jsdelivr.net/npm/@ionic/core@9.1.0/dist/ionic/ionic.esm.js</code> + <code>css/ionic.bundle.css</code></dd>
+      </dl>
+    </figcaption>
+  </figure>
+
+  <figure>
+    <div class="phone"><iframe src="log-daisyui.html" title="daisyUI mock" loading="lazy"></iframe></div>
+    <figcaption>
+      <h2>daisyUI <small>5.8.3 on Tailwind 4.3.5 browser build</small></h2>
+      <p>daisyUI adds semantic class names (<code>btn</code>, <code>card</code>, <code>collapse</code>, <code>radial-progress</code>, <code>dock</code>) on top of Tailwind. It's the boldest and most playful option: chunky rounded cards, a kcal ring showing the share of today's target, soft badges and a floating bottom dock. A custom theme carries the person colours and makes every field 44px tall.</p>
+      <dl>
+        <dt>Fit</dt><dd>Most personality. The themes are just CSS variables, so a "fatties" theme with light and dark versions is about 20 lines. No shadow DOM, so plain <code>input</code> events keep working.</dd>
+        <dt>Cost</dt><dd>About 99 KB compressed (daisyUI CSS 41 KB, Tailwind's in-browser compiler 58 KB), but it unpacks to about 1.4 MB. Tailwind says the browser build is not meant for production. Real use would want a one-off Tailwind CLI build, which breaks the no-build rule.</dd>
+        <dt>Rewrite</dt><dd>Medium. Markup keeps its structure but gains utility classes. Most of <code>style.css</code> goes. <code>app.js</code> barely changes beyond class names in the HTML it builds.</dd>
+        <dt>CDN</dt><dd><code>cdn.jsdelivr.net/npm/daisyui@5.8.3/daisyui.css</code> + <code>@tailwindcss/browser@4.3.5</code></dd>
+      </dl>
+    </figcaption>
+  </figure>
+
+  <figure>
+    <div class="phone"><iframe src="log-shadcn.html" title="Basecoat mock" loading="lazy"></iframe></div>
+    <figcaption>
+      <h2>Basecoat UI <small>1.4.6, shadcn/ui look in plain HTML</small></h2>
+      <p>Basecoat ports shadcn/ui to plain HTML and CSS, with small optional scripts and no React. The result is refined and neutral: hairline borders, segmented top tabs, an <code>item-group</code> list, a native <code>details</code> accordion and a monochrome primary button. The person colours appear only as accents, on the avatars and a dot on Save.</p>
+      <dl>
+        <dt>Fit</dt><dd>Closest to how the app works today: semantic HTML, a few class names, plain DOM events. Dark mode is shadcn's <code>.dark</code> class, which 3 lines of script set from <code>prefers-color-scheme</code>.</dd>
+        <dt>Cost</dt><dd>Smallest: about 51 KB compressed (34 KB CSS plus 18 KB for all the scripts). Loading only <code>tabs</code> and <code>range</code> cuts the scripts to about 3 KB.</dd>
+        <dt>Rewrite</dt><dd>Smallest. Mostly class and attribute swaps in <code>index.html</code> and in the HTML strings <code>app.js</code> builds. <code>style.css</code> shrinks to layout only. It feels less native on iOS: web-style top tabs, and its default controls are 32-36px tall, so they need the 44px overrides used here.</dd>
+        <dt>CDN</dt><dd><code>cdn.jsdelivr.net/npm/basecoat-css@1.4.6/dist/basecoat.cdn.min.css</code> + <code>dist/js/all.min.js</code></dd>
+      </dl>
+    </figcaption>
+  </figure>
+</main>
+</body>
+</html>

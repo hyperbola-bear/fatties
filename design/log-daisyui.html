@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Fatties · Log · daisyUI 5</title>
+  <link href="https://cdn.jsdelivr.net/npm/daisyui@5.8.3/daisyui.css" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5"></script>
+  <style>
+    /* Custom "fatties" theme: person colours as primary/secondary, warm base, 44px fields. */
+    :root {
+      color-scheme: light;
+      --color-base-100: #ffffff; --color-base-200: #f8f3ec; --color-base-300: #ece3d6; --color-base-content: #231d17;
+      --color-primary: #2a78d6; --color-primary-content: #ffffff;
+      --color-secondary: #eb6834; --color-secondary-content: #ffffff;
+      --color-accent: #f6c445; --color-accent-content: #3a2a00;
+      --color-neutral: #2b2520; --color-neutral-content: #f8f3ec;
+      --color-success: #1f9d55; --color-warning: #f2a516; --color-warning-content: #3a2600;
+      --color-error: #e04848; --color-error-content: #ffffff;
+      --radius-box: 1.25rem; --radius-field: .85rem; --radius-selector: 1rem;
+      --size-field: .275rem; --size-selector: .25rem; --border: 1px; --depth: 1; --noise: 0;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        color-scheme: dark;
+        --color-base-100: #221e1a; --color-base-200: #171411; --color-base-300: #312b25; --color-base-content: #f4ede3;
+        --color-primary: #3987e5; --color-secondary: #f07a45;
+        --color-neutral: #f4ede3; --color-neutral-content: #171411;
+        --color-error: #ef6b6b;
+      }
+    }
+    body { font-family: ui-rounded, "SF Pro Rounded", system-ui, -apple-system, sans-serif; }
+    .shell { max-width: 430px; margin: 0 auto; min-height: 100dvh; }
+    .dock { max-width: 430px; margin: 0 auto; }
+
+    .thumb { width: 48px; height: 48px; border-radius: .9rem; flex: none; }
+    .t-rice { background: radial-gradient(circle at 35% 40%, #fffdf3 0 26%, transparent 27%),
+      radial-gradient(circle at 68% 62%, #e9b86a 0 22%, transparent 23%),
+      radial-gradient(circle at 70% 30%, #7dbb5a 0 10%, transparent 11%), linear-gradient(135deg, #f3e5c4, #d9b77e); }
+    .t-laksa { background: radial-gradient(circle at 50% 50%, #f6a04d 0 40%, #d9591f 41% 60%, #8a3a17 61%); }
+    .t-toast { background: linear-gradient(160deg, #e7b36a 0 30%, #b87333 31% 36%, #e7b36a 37% 64%, #7b9a3a 65% 72%, #e7b36a 73%); }
+
+    .edit-row { display: grid; grid-template-columns: 62px 1fr 84px; align-items: center; gap: 10px; min-height: 44px; }
+    .edit-row .input { width: 84px; padding-inline: .6rem; }
+    .edit-row .input input { text-align: right; }
+    input[type=number]::-webkit-inner-spin-button { display: none; }
+    .collapse-title { min-height: 48px; padding-block: .75rem; }
+  </style>
+</head>
+<body class="bg-base-200 text-base-content">
+<div class="shell pb-24">
+
+  <!-- Header -->
+  <header class="navbar px-4 pt-[max(env(safe-area-inset-top),.75rem)] pb-1 min-h-0">
+    <div class="flex-1">
+      <h1 class="text-3xl font-black tracking-tight">Fatties<span class="text-secondary">.</span></h1>
+    </div>
+    <div class="flex items-center gap-1" role="radiogroup" aria-label="Person">
+      <button class="btn btn-ghost h-12 px-1.5 gap-1.5 rounded-full" role="radio" aria-checked="true">
+        <span class="avatar avatar-placeholder"><span class="bg-primary text-primary-content w-9 rounded-full ring-2 ring-primary ring-offset-2 ring-offset-base-200 font-bold">Po</span></span>
+        <span class="text-sm font-bold pr-1">Polar</span>
+      </button>
+      <button class="btn btn-ghost h-12 px-1.5 rounded-full opacity-60" role="radio" aria-checked="false" aria-label="Partner">
+        <span class="avatar avatar-placeholder"><span class="bg-secondary text-secondary-content w-9 rounded-full font-bold">Pa</span></span>
+      </button>
+    </div>
+  </header>
+
+  <main class="px-3 space-y-4">
+
+    <!-- Capture -->
+    <section class="card bg-base-100 shadow-sm">
+      <div class="card-body p-4 gap-3">
+        <div class="grid grid-cols-2 gap-2">
+          <button class="btn btn-primary h-20 flex-col gap-1 text-[15px] leading-tight rounded-2xl">
+            <svg class="size-6 shrink-0" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
+            Take photo
+          </button>
+          <button class="btn btn-soft btn-primary h-20 flex-col gap-0.5 text-[15px] leading-tight rounded-2xl">
+            <svg class="size-6 shrink-0" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/></svg>
+            <span>Upload from library</span>
+            <span class="text-[11px] font-medium opacity-70">pick several</span>
+          </button>
+        </div>
+        <div class="grid gap-2">
+          <label class="select w-full font-semibold"><span class="label font-normal">Meal</span><select aria-label="Meal type">
+            <option>Breakfast</option><option selected>Lunch</option><option>Dinner</option>
+            <option>Snack</option><option>Drink</option><option>Supper</option>
+          </select></label>
+          <label class="input w-full">
+            <span class="label">Note</span>
+            <input type="text" placeholder="ate half, less rice, kopi siew dai" maxlength="500">
+          </label>
+        </div>
+        <p class="text-xs text-base-content/60 flex items-center gap-1.5">
+          <span class="status status-success"></span> Photos upload right away. We estimate in the background.
+        </p>
+      </div>
+    </section>
+
+    <!-- Pending -->
+    <section>
+      <h2 class="px-1 pb-2 text-lg font-extrabold flex items-center gap-2">Pending <span class="badge badge-sm badge-neutral">3</span></h2>
+      <ul class="list bg-base-100 rounded-box shadow-sm">
+        <li class="list-row items-center py-3">
+          <div class="thumb t-laksa opacity-70"></div>
+          <div class="list-col-grow">
+            <div class="skeleton h-4 w-28 mb-1.5"></div>
+            <div class="text-xs text-base-content/60">Estimating… · lunch · 12:41</div>
+          </div>
+          <span class="loading loading-dots loading-md text-primary"></span>
+        </li>
+        <li class="list-row items-center py-3">
+          <div class="thumb t-rice"></div>
+          <div class="list-col-grow">
+            <div class="font-bold">Chicken rice</div>
+            <div class="text-xs text-base-content/60"><span class="badge badge-xs badge-accent font-bold">612 kcal</span> lunch · 12:15</div>
+          </div>
+          <a href="#review" class="btn btn-primary btn-sm h-11 rounded-full px-5">Review</a>
+        </li>
+        <li class="list-row items-center py-3">
+          <div class="thumb t-toast grayscale-[40%]"></div>
+          <div class="list-col-grow">
+            <div class="font-bold text-error">Couldn't estimate</div>
+            <div class="text-xs text-base-content/60">breakfast · 08:02</div>
+          </div>
+          <div class="join">
+            <button class="btn btn-sm h-11 join-item">Retry</button>
+            <button class="btn btn-sm h-11 join-item btn-error btn-soft">Discard</button>
+          </div>
+        </li>
+      </ul>
+    </section>
+
+    <!-- Review -->
+    <section id="review" class="card bg-base-100 shadow-sm">
+      <div class="card-body p-4 gap-3">
+        <div class="flex items-center gap-3">
+          <div class="thumb t-rice"></div>
+          <input class="input input-ghost text-2xl font-black px-1 w-full" value="Chicken rice" aria-label="Meal name">
+        </div>
+
+        <!-- Totals strip -->
+        <div class="flex items-center gap-3 bg-base-200 rounded-box p-3">
+          <div class="radial-progress text-primary bg-base-100 font-black" id="kcal-ring" style="--value:31; --size:4.6rem; --thickness:7px;" role="progressbar" aria-valuenow="31" aria-label="Share of today's target">
+            <span class="text-center leading-none"><span class="text-lg" data-t="kcal">612</span><br><span class="text-[10px] font-bold opacity-60">kcal</span></span>
+          </div>
+          <div class="grid grid-cols-4 flex-1 text-center">
+            <div><div class="text-lg font-black tabular-nums" data-t="carbs">78</div><div class="text-[10px] font-bold uppercase opacity-60">carbs</div></div>
+            <div><div class="text-lg font-black tabular-nums" data-t="protein">32</div><div class="text-[10px] font-bold uppercase opacity-60">protein</div></div>
+            <div><div class="text-lg font-black tabular-nums" data-t="fat">18</div><div class="text-[10px] font-bold uppercase opacity-60">fat</div></div>
+            <div><div class="text-lg font-black tabular-nums" data-t="sugar">4</div><div class="text-[10px] font-bold uppercase opacity-60">sugar</div></div>
+          </div>
+        </div>
+
+        <div class="edit-row" style="grid-template-columns: 92px 1fr 56px">
+          <span class="font-bold text-sm">Whole meal</span>
+          <input id="whole" type="range" min="0" max="2" step="0.05" value="1" class="range range-primary range-sm w-full" aria-label="Whole meal portion">
+          <span class="badge badge-primary badge-soft font-black tabular-nums justify-self-end" id="whole-out">×1.00</span>
+        </div>
+
+        <!-- Food items -->
+        <div class="join join-vertical w-full" id="items">
+          <div class="collapse collapse-arrow join-item border border-base-300 bg-base-100" data-kcal="240" data-carbs="2" data-protein="24" data-fat="15" data-sugar="0" data-desc="1 portion · about 120g">
+            <input type="checkbox" aria-label="Steamed chicken">
+            <div class="collapse-title font-bold flex justify-between pr-12">Steamed chicken <span class="font-semibold opacity-60 tabular-nums"><span data-k>240</span> kcal</span></div>
+            <div class="collapse-content"></div>
+          </div>
+          <div class="collapse collapse-arrow join-item border border-base-300 bg-base-100" data-kcal="290" data-carbs="62" data-protein="6" data-fat="2" data-sugar="0" data-desc="1 plate · about 180g">
+            <input type="checkbox" checked aria-label="Rice">
+            <div class="collapse-title font-bold flex justify-between pr-12">Rice <span class="font-semibold opacity-60 tabular-nums"><span data-k>290</span> kcal</span></div>
+            <div class="collapse-content"></div>
+          </div>
+          <div class="collapse collapse-arrow join-item border border-base-300 bg-base-100" data-kcal="82" data-carbs="14" data-protein="2" data-fat="1" data-sugar="4" data-desc="1 bowl · about 250ml">
+            <input type="checkbox" aria-label="Soup and cucumber">
+            <div class="collapse-title font-bold flex justify-between pr-12">Soup &amp; cucumber <span class="font-semibold opacity-60 tabular-nums"><span data-k>82</span> kcal</span></div>
+            <div class="collapse-content"></div>
+          </div>
+        </div>
+
+        <fieldset class="fieldset py-0">
+          <legend class="fieldset-legend pt-0">Eaten at</legend>
+          <input type="datetime-local" class="input w-full" value="2026-12-15T12:41">
+        </fieldset>
+
+        <div class="collapse collapse-plus bg-base-200">
+          <input type="checkbox" aria-label="Details">
+          <div class="collapse-title text-sm font-bold flex items-center gap-2">Details <span class="badge badge-warning badge-soft badge-sm">medium confidence</span></div>
+          <div class="collapse-content text-sm">
+            <ul class="list-disc pl-5 space-y-1 opacity-80">
+              <li>Hawker-size plate, about 180g rice</li>
+              <li>Steamed chicken with skin, about 120g</li>
+              <li>Note "less rice" already applied</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-[1fr_auto] gap-2 pt-1">
+          <button class="btn btn-primary btn-lg rounded-2xl text-base font-black">Save for Polar</button>
+          <button class="btn btn-ghost btn-lg rounded-2xl text-base">Discard</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Bottom nav -->
+  <nav class="dock dock-lg bg-base-100/90 backdrop-blur" aria-label="Sections">
+    <button class="dock-active text-primary">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
+      <span class="dock-label font-bold">Log</span>
+    </button>
+    <button>
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 16v-4M12 16V8M17 16v-7"/></svg>
+      <span class="dock-label">Track</span>
+    </button>
+    <button>
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 22V4"/><path d="M4 4h13l-2 4 2 4H4"/></svg>
+      <span class="dock-label">Plan</span>
+    </button>
+    <button>
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>
+      <span class="dock-label">Widget</span>
+    </button>
+  </nav>
+</div>
+
+<script>
+  const MACROS = [['carbs', 'Carbs'], ['protein', 'Protein'], ['fat', 'Fat'], ['sugar', 'Sugar']];
+  const TARGET_KCAL = 1950;
+  const items = [...document.querySelectorAll('#items .collapse')];
+  for (const it of items) {
+    const d = it.dataset;
+    it.querySelector('.collapse-content').innerHTML = `
+      <p class="text-xs font-semibold text-base-content/60 -mt-1 mb-1">${d.desc}</p>
+      <div class="edit-row" style="grid-template-columns: 62px 1fr 84px">
+        <span class="text-sm font-bold">Portion</span>
+        <input type="range" data-portion min="0" max="2" step="0.05" value="1" class="range range-secondary range-sm w-full" aria-label="Portion">
+        <span class="badge badge-secondary badge-soft font-black tabular-nums justify-self-end" data-mult>×1.00</span>
+      </div>
+      ${MACROS.map(([k, label]) => `
+      <div class="edit-row">
+        <span class="text-sm font-semibold">${label}</span>
+        <input type="range" data-macro="${k}" min="0" max="${Math.max(10, d[k] * 3)}" step="1" value="${d[k]}" class="range range-xs w-full" aria-label="${label}">
+        <label class="input"><input type="number" inputmode="decimal" data-macro="${k}" value="${d[k]}" aria-label="${label} grams"><span class="opacity-50 text-xs">g</span></label>
+      </div>`).join('')}
+      <div class="flex justify-end gap-1 -mb-2">
+        <button class="btn btn-ghost btn-sm h-11">Reset</button>
+        <button class="btn btn-ghost btn-sm h-11 text-error">Remove</button>
+      </div>`;
+  }
+
+  const fmt = (x) => '×' + Number(x).toFixed(2);
+  const kcalOf = (m) => m.carbs * 4 + m.protein * 4 + m.fat * 9;
+  function recalc() {
+    const whole = Number(document.getElementById('whole').value);
+    const sum = { kcal: 0, carbs: 0, protein: 0, fat: 0, sugar: 0 };
+    for (const it of items) {
+      const m = Object.fromEntries(MACROS.map(([k]) => [k, Number(it.querySelector(`input[type=number][data-macro="${k}"]`).value || 0)]));
+      const k = it.dataset.edited ? kcalOf(m) : it.dataset.kcal * it.querySelector('[data-portion]').value;
+      it.querySelector('[data-k]').textContent = Math.round(k);
+      sum.kcal += k; for (const [mk] of MACROS) sum[mk] += m[mk];
+    }
+    for (const [k, v] of Object.entries(sum)) document.querySelector(`[data-t="${k}"]`).textContent = Math.round(v * whole);
+    const pct = Math.min(100, Math.round(sum.kcal * whole / TARGET_KCAL * 100));
+    const ring = document.getElementById('kcal-ring');
+    ring.style.setProperty('--value', pct); ring.setAttribute('aria-valuenow', pct);
+  }
+
+  document.addEventListener('input', (e) => {
+    const el = e.target;
+    if (el.id === 'whole') { document.getElementById('whole-out').textContent = fmt(el.value); return recalc(); }
+    const it = el.closest('#items .collapse');
+    if (!it) return;
+    if (el.matches('[data-portion]')) {
+      it.querySelector('[data-mult]').textContent = fmt(el.value);
+      delete it.dataset.edited;
+      for (const [k] of MACROS) {
+        const v = Math.round(it.dataset[k] * el.value);
+        it.querySelectorAll(`[data-macro="${k}"]`).forEach((x) => (x.value = v));
+      }
+    } else if (el.dataset.macro) {
+      it.dataset.edited = '1';
+      it.querySelectorAll(`[data-macro="${el.dataset.macro}"]`).forEach((x) => x !== el && (x.value = el.value || 0));
+    }
+    recalc();
+  });
+</script>
+</body>
+</html>

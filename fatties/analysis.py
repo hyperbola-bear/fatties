@@ -13,10 +13,14 @@ from __future__ import annotations
 import base64
 import json
 import math
+import time
 from dataclasses import dataclass
 from typing import Any, Protocol
 
 MAX_IMAGE_BYTES = 5 * 1024 * 1024  # the Messages API limit
+# One estimate usually takes tens of seconds; past this the call is abandoned and retried.
+# The app owns the retries (see RETRY_DELAYS in app.py), so the SDK's own are off.
+ATTEMPT_TIMEOUT_SECONDS = 120
 MEAL_TYPES = ("breakfast", "lunch", "dinner", "snack", "drink", "supper")
 CONFIDENCE = ("low", "medium", "high")
 NUTRIENTS = ("kcal", "carbs_g", "protein_g", "fat_g", "sugar_g")
@@ -146,10 +150,11 @@ def build_prompt(*, meal_type: str | None, note: str | None) -> str:
 class AnalysisError(Exception):
     """A photo could not be analyzed. ``retryable`` says whether trying again may help."""
 
-    def __init__(self, message: str, *, retryable: bool = False, status: int = 502):
+    def __init__(self, message: str, *, retryable: bool = False, status: int = 502, retry_after: float | None = None):
         super().__init__(message)
         self.retryable = retryable
         self.status = status
+        self.retry_after = retry_after  # seconds the API asked us to wait, when it said
 
 
 @dataclass
@@ -193,7 +198,7 @@ class ClaudeAnalyzer:
                 raise AnalysisError("no Anthropic API key: set ANTHROPIC_API_KEY in .env", status=500)
             import anthropic
 
-            self._client = anthropic.Anthropic(api_key=self._api_key, max_retries=2, timeout=180)
+            self._client = anthropic.Anthropic(api_key=self._api_key, max_retries=0, timeout=ATTEMPT_TIMEOUT_SECONDS)
         return self._client
 
     def analyze(self, photo: Photo, *, meal_type: str | None, note: str | None) -> dict[str, Any]:
@@ -227,11 +232,17 @@ class ClaudeAnalyzer:
                 extra_body={"fallbacks": "default"},
             )
         except anthropic.RateLimitError as exc:
-            raise AnalysisError(f"Claude is rate limited: {exc}", retryable=True, status=429) from None
+            raise AnalysisError(
+                f"Claude is rate limited: {exc}", retryable=True, status=429, retry_after=_retry_after(exc.response)
+            ) from None
         except anthropic.APIStatusError as exc:
             retryable = exc.status_code >= 500
             raise AnalysisError(
                 f"Claude API returned HTTP {exc.status_code}: {exc.message}", retryable=retryable
+            ) from None
+        except anthropic.APITimeoutError:
+            raise AnalysisError(
+                f"Claude took longer than {ATTEMPT_TIMEOUT_SECONDS} seconds", retryable=True, status=504
             ) from None
         except anthropic.APIConnectionError as exc:
             raise AnalysisError(f"could not reach the Claude API: {exc}", retryable=True) from None
@@ -252,12 +263,23 @@ class ClaudeAnalyzer:
         return result
 
 
+def _retry_after(response: Any) -> float | None:
+    try:
+        return float(response.headers["retry-after"])
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+
+
 class FakeAnalyzer:
     """Fixed answer for tests and for trying the UI without spending credits."""
 
     model = "fake"
 
+    def __init__(self, delay: float = 0):
+        self.delay = delay  # seconds, so the pending state is visible when trying the UI
+
     def analyze(self, photo: Photo, *, meal_type: str | None, note: str | None) -> dict[str, Any]:
+        time.sleep(self.delay)
         result = validate_analysis(
             {
                 "is_food": True,
@@ -357,7 +379,7 @@ def totals(items: list[dict[str, Any]]) -> dict[str, float]:
 
 def make_analyzer(kind: str, *, api_key: str | None, model: str, effort: str) -> Analyzer:
     if kind == "fake":
-        return FakeAnalyzer()
+        return FakeAnalyzer(delay=4)
     if kind == "claude":
         return ClaudeAnalyzer(api_key, model=model, effort=effort)
     raise ValueError(f"FATTIES_ANALYZER must be claude or fake, not {kind!r}")

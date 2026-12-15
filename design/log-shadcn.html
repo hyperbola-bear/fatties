@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Fatties · Log · Basecoat (shadcn/ui look)</title>
+  <script>
+    // Basecoat (like shadcn/ui) switches theme with a .dark class; follow the system setting.
+    const mq = matchMedia('(prefers-color-scheme: dark)');
+    const applyTheme = () => document.documentElement.classList.toggle('dark', mq.matches);
+    applyTheme(); mq.addEventListener('change', applyTheme);
+  </script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/basecoat-css@1.4.6/dist/basecoat.cdn.min.css">
+  <script src="https://cdn.jsdelivr.net/npm/basecoat-css@1.4.6/dist/js/all.min.js" defer></script>
+  <style>
+    :root { --p1: #2a78d6; --p2: #eb6834; }
+    .dark { --p1: #3987e5; --p2: #d95926; }
+    body { background: var(--background); color: var(--foreground); margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+    .shell { max-width: 430px; margin: 0 auto; padding: max(env(safe-area-inset-top), 12px) 12px 32px; }
+    .muted { color: var(--muted-foreground); }
+    .num-t { font-variant-numeric: tabular-nums; }
+
+    /* Header */
+    .top { display: flex; align-items: center; justify-content: space-between; height: 48px; padding: 0 4px; }
+    .top h1 { font-size: 20px; font-weight: 600; letter-spacing: -.02em; margin: 0; }
+    .people { display: flex; gap: 2px; }
+    .person { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 999px; background: none; border: 0; cursor: pointer; }
+    .person .avatar { width: 32px; height: 32px; border-radius: 999px; display: grid; place-items: center; font: 600 12px/1 inherit; color: #fff; }
+    .person[aria-checked="true"] .avatar { box-shadow: 0 0 0 2px var(--background), 0 0 0 4px currentColor; }
+    .person[aria-checked="false"] { opacity: .45; }
+
+    .tabs nav[role=tablist] { width: 100%; margin-bottom: 12px; }
+    .tabs nav[role=tablist] button { flex: 1; min-height: 36px; }
+    .stack { display: grid; gap: 12px; }
+    .card { gap: 14px; padding-block: 16px; }
+    .card > header, .card > section, .card > footer { padding-inline: 16px; }
+    .card > header h2 { font-size: 16px; }
+    .card > header p { font-size: 13px; }
+
+    /* Capture */
+    .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .two .btn { height: 64px; flex-direction: column; gap: 2px; font-size: 14px; }
+    .two .btn small { font-size: 11px; font-weight: 400; opacity: .7; }
+    .hrow { display: grid; grid-template-columns: 56px 1fr; align-items: center; gap: 8px; }
+    .hrow + .hrow { margin-top: 8px; }
+    .hrow .input, .hrow .select { width: 100%; height: 44px; }
+    .hrow label { font-size: 14px; font-weight: 500; }
+
+    /* Pending list */
+    .item-group { display: grid; gap: 0; }
+    .item-group > .item { padding: 8px 0; border-radius: 0; }
+    .item-group > .item + .item { border-top: 1px solid var(--border); }
+    .item h3 { font-size: 14px; }
+    .item p { font-size: 12px; }
+    .item > div:last-child { display: flex; gap: 2px; align-items: center; }
+    .thumb { width: 44px; height: 44px; border-radius: calc(var(--radius) - 2px); flex: none; }
+    .t-rice { background: radial-gradient(circle at 35% 40%, #fffdf3 0 26%, transparent 27%),
+      radial-gradient(circle at 68% 62%, #e9b86a 0 22%, transparent 23%),
+      radial-gradient(circle at 70% 30%, #7dbb5a 0 10%, transparent 11%), linear-gradient(135deg, #f3e5c4, #d9b77e); }
+    .t-laksa { background: radial-gradient(circle at 50% 50%, #f6a04d 0 40%, #d9591f 41% 60%, #8a3a17 61%); }
+    .t-toast { background: linear-gradient(160deg, #e7b36a 0 30%, #b87333 31% 36%, #e7b36a 37% 64%, #7b9a3a 65% 72%, #e7b36a 73%); }
+    .spin { animation: spin 1s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .skeleton.bar { width: 96px; height: 12px; border-radius: 4px; background: var(--muted); margin: 2px 0 6px; }
+    .danger { color: var(--destructive); }
+    /* 32px-tall buttons that still give a 44px touch target */
+    .tap { position: relative; }
+    .tap::before { content: ""; position: absolute; inset: -6px -2px; }
+
+    /* Review */
+    .title-row { display: flex; align-items: center; gap: 10px; }
+    .title-input, .dark .title-input { background: transparent; }
+    .title-input { font-size: 18px; font-weight: 600; height: 44px; border-color: transparent; box-shadow: none; padding-inline: 6px; }
+    .title-input:hover, .title-input:focus { border-color: var(--input); }
+    .totals { display: grid; grid-template-columns: 1.3fr repeat(4, 1fr); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+    .totals > div { padding: 8px 4px; text-align: center; }
+    .totals > div + div { border-left: 1px solid var(--border); }
+    .totals b { display: block; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .totals b.kcal { font-size: 18px; }
+    .totals span { font-size: 11px; color: var(--muted-foreground); }
+
+    .erow { display: grid; grid-template-columns: 64px 1fr 72px; align-items: center; gap: 10px; min-height: 44px; }
+    .erow.whole { grid-template-columns: 84px 1fr 48px; }
+    .erow .lbl { font-size: 13px; font-weight: 500; }
+    .erow output { font-size: 13px; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+    .erow input[type=range] { width: 100%; }
+    .grams { position: relative; }
+    .grams .input { height: 36px; width: 72px; text-align: right; padding-right: 22px; font-variant-numeric: tabular-nums; }
+    .grams span { position: absolute; right: 9px; top: 50%; translate: 0 -50%; font-size: 12px; color: var(--muted-foreground); pointer-events: none; }
+    input[type=number]::-webkit-inner-spin-button { display: none; }
+
+    .accordion.items { border: 1px solid var(--border); border-radius: var(--radius); }
+    .accordion.items details { padding-inline: 12px; }
+    .accordion summary { min-height: 44px; display: flex; align-items: center; justify-content: flex-start; gap: 8px; }
+    .accordion summary > svg { flex: none; margin-left: 0; }
+    .accordion summary .kc { margin-left: auto; font-size: 13px; font-weight: 400; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+    .accordion details > section { display: grid; gap: 0; }
+    .portion-line { font-size: 12px; color: var(--muted-foreground); margin: -4px 0 2px; }
+    .acts { display: flex; justify-content: flex-end; gap: 4px; margin-top: 2px; }
+
+    .details-acc summary { font-size: 14px; }
+    .details-acc ul { margin: 0; padding-left: 18px; font-size: 13px; color: var(--muted-foreground); }
+    .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
+    .save { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+    .save .btn { height: 44px; }
+    .placeholder { padding: 32px 8px; text-align: center; }
+  </style>
+</head>
+<body>
+<div class="shell">
+  <header class="top">
+    <h1>Fatties</h1>
+    <div class="people" role="radiogroup" aria-label="Person">
+      <button class="person" role="radio" aria-checked="true" aria-label="Polar" style="color: var(--p1)"><span class="avatar" style="background: var(--p1)">Po</span></button>
+      <button class="person" role="radio" aria-checked="false" aria-label="Partner" style="color: var(--p2)"><span class="avatar" style="background: var(--p2)">Pa</span></button>
+    </div>
+  </header>
+
+  <div class="tabs" id="nav">
+    <nav role="tablist" aria-label="Sections" aria-orientation="horizontal">
+      <button type="button" role="tab" id="t-log" aria-controls="p-log" aria-selected="true" tabindex="0">Log</button>
+      <button type="button" role="tab" id="t-track" aria-controls="p-track" aria-selected="false" tabindex="-1">Track</button>
+      <button type="button" role="tab" id="t-plan" aria-controls="p-plan" aria-selected="false" tabindex="-1">Plan</button>
+      <button type="button" role="tab" id="t-widget" aria-controls="p-widget" aria-selected="false" tabindex="-1">Widget</button>
+    </nav>
+
+    <div role="tabpanel" id="p-log" aria-labelledby="t-log" tabindex="0" class="stack">
+
+      <!-- Capture -->
+      <div class="card">
+        <header>
+          <h2>Add a meal</h2>
+          <p>Photos upload straight away and are estimated in the background.</p>
+        </header>
+        <section>
+          <div class="two">
+            <button type="button" class="btn" data-size="lg">
+              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
+              Take photo
+            </button>
+            <button type="button" class="btn" data-variant="outline" data-size="lg">
+              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 22H4a2 2 0 0 1-2-2V6"/><path d="m22 13-1.296-1.296a2.41 2.41 0 0 0-3.408 0L11 18"/><circle cx="12" cy="8" r="2"/><rect width="16" height="16" x="6" y="2" rx="2"/></svg>
+              <span>Upload from library</span><small>choose several</small>
+            </button>
+          </div>
+          <div style="margin-top: 12px">
+            <div class="hrow">
+              <label for="meal">Meal</label>
+              <select id="meal" class="select">
+                <option>Breakfast</option><option selected>Lunch</option><option>Dinner</option>
+                <option>Snack</option><option>Drink</option><option>Supper</option>
+              </select>
+            </div>
+            <div class="hrow">
+              <label for="note">Note</label>
+              <input id="note" class="input" placeholder="ate half, less rice, kopi siew dai" maxlength="500">
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Pending -->
+      <div class="card">
+        <header>
+          <h2 style="display:flex;align-items:center;gap:8px">Pending <span class="badge" data-variant="secondary">3</span></h2>
+        </header>
+        <section>
+          <ul class="item-group" role="list">
+            <li class="item" data-size="sm">
+              <figure><div class="thumb t-laksa" style="opacity:.6"></div></figure>
+              <section>
+                <div class="skeleton bar"></div>
+                <p>Estimating… · lunch · 12:41</p>
+              </section>
+              <div class="muted">
+                <svg class="spin" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-label="Estimating"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
+              </div>
+            </li>
+            <li class="item" data-size="sm">
+              <figure><div class="thumb t-rice"></div></figure>
+              <section>
+                <h3>Chicken rice</h3>
+                <p><span class="num-t">612 kcal</span> · lunch · 12:15</p>
+              </section>
+              <div><a href="#review" class="btn tap" data-size="sm">Review</a></div>
+            </li>
+            <li class="item" data-size="sm">
+              <figure><div class="thumb t-toast" style="filter:grayscale(.5)"></div></figure>
+              <section>
+                <h3 class="danger">Couldn't estimate</h3>
+                <p>breakfast · 08:02</p>
+              </section>
+              <div>
+                <button class="btn tap" data-variant="outline" data-size="sm">Retry</button>
+                <button class="btn tap danger" data-variant="ghost" data-size="sm">Discard</button>
+              </div>
+            </li>
+          </ul>
+        </section>
+      </div>
+
+      <!-- Review -->
+      <div class="card" id="review">
+        <header>
+          <div class="title-row">
+            <div class="thumb t-rice"></div>
+            <input class="input title-input" value="Chicken rice" aria-label="Meal name">
+          </div>
+        </header>
+        <section class="stack" style="gap:10px">
+          <div class="totals">
+            <div><b class="kcal" data-t="kcal">612</b><span>kcal</span></div>
+            <div><b data-t="carbs">78</b><span>carbs</span></div>
+            <div><b data-t="protein">32</b><span>protein</span></div>
+            <div><b data-t="fat">18</b><span>fat</span></div>
+            <div><b data-t="sugar">4</b><span>sugar</span></div>
+          </div>
+
+          <div class="erow whole">
+            <label class="lbl" for="whole">Whole meal</label>
+            <input id="whole" type="range" class="input" min="0" max="2" step="0.05" value="1">
+            <output id="whole-out">×1.00</output>
+          </div>
+
+          <section class="accordion items" id="items">
+            <details data-kcal="240" data-carbs="2" data-protein="24" data-fat="15" data-sugar="0" data-desc="1 portion · about 120g">
+              <summary>Steamed chicken <span class="kc"><span data-k>240</span> kcal</span>
+                <svg class="lucide lucide-chevron-down" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6" /></svg></summary>
+              <section></section>
+            </details>
+            <details open data-kcal="290" data-carbs="62" data-protein="6" data-fat="2" data-sugar="0" data-desc="1 plate · about 180g">
+              <summary>Rice <span class="kc"><span data-k>290</span> kcal</span>
+                <svg class="lucide lucide-chevron-down" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6" /></svg></summary>
+              <section></section>
+            </details>
+            <details data-kcal="82" data-carbs="14" data-protein="2" data-fat="1" data-sugar="4" data-desc="1 bowl · about 250ml">
+              <summary>Soup &amp; cucumber <span class="kc"><span data-k>82</span> kcal</span>
+                <svg class="lucide lucide-chevron-down" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6" /></svg></summary>
+              <section></section>
+            </details>
+          </section>
+
+          <div class="hrow" style="grid-template-columns: 76px 1fr">
+            <label for="eaten">Eaten at</label>
+            <input id="eaten" type="datetime-local" class="input" value="2026-12-15T12:41">
+          </div>
+
+          <section class="accordion details-acc">
+            <details>
+              <summary>Details <span class="badge" data-variant="outline" style="margin-left:auto">Medium confidence</span>
+                <svg class="lucide lucide-chevron-down" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6" /></svg></summary>
+              <section>
+                <ul>
+                  <li>Hawker-size plate, about 180g rice</li>
+                  <li>Steamed chicken with skin, about 120g</li>
+                  <li>Note "less rice" already applied</li>
+                </ul>
+              </section>
+            </details>
+          </section>
+        </section>
+        <footer class="save">
+          <button type="button" class="btn"><span class="dot" style="background:var(--p1)"></span>Save for Polar</button>
+          <button type="button" class="btn" data-variant="outline">Discard</button>
+        </footer>
+      </div>
+    </div>
+
+    <div role="tabpanel" id="p-track" aria-labelledby="t-track" tabindex="0" hidden><p class="placeholder muted">Track view (not part of this mock)</p></div>
+    <div role="tabpanel" id="p-plan" aria-labelledby="t-plan" tabindex="0" hidden><p class="placeholder muted">Plan view (not part of this mock)</p></div>
+    <div role="tabpanel" id="p-widget" aria-labelledby="t-widget" tabindex="0" hidden><p class="placeholder muted">Widget view (not part of this mock)</p></div>
+  </div>
+</div>
+
+<script>
+  const MACROS = [['carbs', 'Carbs'], ['protein', 'Protein'], ['fat', 'Fat'], ['sugar', 'Sugar']];
+  const items = [...document.querySelectorAll('#items details')];
+  for (const it of items) {
+    const d = it.dataset;
+    it.querySelector('section').innerHTML = `
+      <p class="portion-line">${d.desc}</p>
+      <div class="erow">
+        <span class="lbl">Portion</span>
+        <input type="range" class="input" data-portion min="0" max="2" step="0.05" value="1" aria-label="Portion">
+        <output data-mult>×1.00</output>
+      </div>
+      ${MACROS.map(([k, label]) => `
+      <div class="erow">
+        <span class="lbl">${label}</span>
+        <input type="range" class="input" data-macro="${k}" min="0" max="${Math.max(10, d[k] * 3)}" step="1" value="${d[k]}" aria-label="${label}">
+        <span class="grams"><input type="number" class="input" inputmode="decimal" data-macro="${k}" value="${d[k]}" aria-label="${label} grams"><span>g</span></span>
+      </div>`).join('')}
+      <div class="acts">
+        <button type="button" class="btn tap" data-variant="ghost" data-size="sm">Reset</button>
+        <button type="button" class="btn tap danger" data-variant="ghost" data-size="sm">Remove</button>
+      </div>`;
+  }
+
+  // Basecoat's range.js paints the filled track from --slider-value; keep it in sync when we set values from code.
+  const paint = (r) => r.style.setProperty('--slider-value', ((r.value - r.min) / (r.max - r.min)) * 100 + '%');
+  document.querySelectorAll('input[type=range]').forEach(paint);
+
+  const fmt = (x) => '×' + Number(x).toFixed(2);
+  const kcalOf = (m) => m.carbs * 4 + m.protein * 4 + m.fat * 9;
+  function recalc() {
+    const whole = Number(document.getElementById('whole').value);
+    const sum = { kcal: 0, carbs: 0, protein: 0, fat: 0, sugar: 0 };
+    for (const it of items) {
+      const m = Object.fromEntries(MACROS.map(([k]) => [k, Number(it.querySelector(`input[type=number][data-macro="${k}"]`).value || 0)]));
+      const k = it.dataset.edited ? kcalOf(m) : it.dataset.kcal * it.querySelector('[data-portion]').value;
+      it.querySelector('[data-k]').textContent = Math.round(k);
+      sum.kcal += k; for (const [mk] of MACROS) sum[mk] += m[mk];
+    }
+    for (const [k, v] of Object.entries(sum)) document.querySelector(`[data-t="${k}"]`).textContent = Math.round(v * whole);
+  }
+
+  document.addEventListener('input', (e) => {
+    const el = e.target;
+    if (el.id === 'whole') { document.getElementById('whole-out').textContent = fmt(el.value); return recalc(); }
+    const it = el.closest('#items details');
+    if (!it) return;
+    if (el.matches('[data-portion]')) {
+      it.querySelector('[data-mult]').textContent = fmt(el.value);
+      delete it.dataset.edited;
+      for (const [k] of MACROS) {
+        const v = Math.round(it.dataset[k] * el.value);
+        it.querySelectorAll(`[data-macro="${k}"]`).forEach((x) => { x.value = v; if (x.type === 'range') paint(x); });
+      }
+    } else if (el.dataset.macro) {
+      it.dataset.edited = '1';
+      it.querySelectorAll(`[data-macro="${el.dataset.macro}"]`).forEach((x) => { if (x !== el) { x.value = el.value || 0; if (x.type === 'range') paint(x); } });
+    }
+    recalc();
+  });
+</script>
+</body>
+</html>

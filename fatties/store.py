@@ -1,4 +1,4 @@
-"""SQLite storage for people, plans, meals, private photo references and widget access.
+"""SQLite storage for people, plans, meals, pending drafts, private photo references and widget access.
 
 A plan holds daily targets from the day it is saved. Saving a new plan later
 starts a new one from that day and keeps the old one for the days before, so
@@ -69,6 +69,34 @@ CREATE TABLE IF NOT EXISTS widget_credentials (
     expires_at REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS photo_cleanup (photo_key TEXT PRIMARY KEY);
+-- An uploaded photo waiting to become a meal log: analyzing, then ready or failed.
+CREATE TABLE IF NOT EXISTS drafts (
+    id INTEGER PRIMARY KEY,
+    person_id INTEGER NOT NULL REFERENCES people(id),
+    photo_key TEXT NOT NULL,
+    meal_type TEXT,
+    note TEXT,
+    status TEXT NOT NULL CHECK (status IN ('analyzing', 'ready', 'failed')),
+    result_json TEXT,
+    error TEXT,
+    created_at TEXT NOT NULL,
+    client_id TEXT,
+    captured_at TEXT
+);
+CREATE INDEX IF NOT EXISTS drafts_by_person ON drafts(person_id);
+-- One row per call to the estimator, kept so timeouts and retries can be tuned from real timings.
+CREATE TABLE IF NOT EXISTS analysis_attempts (
+    id INTEGER PRIMARY KEY,
+    person_id INTEGER NOT NULL,
+    draft_id INTEGER NOT NULL,
+    attempt INTEGER NOT NULL,
+    started_at TEXT NOT NULL,
+    seconds REAL NOT NULL,
+    ok INTEGER NOT NULL,
+    error TEXT,
+    model TEXT,
+    output_tokens INTEGER
+);
 """
 
 
@@ -97,7 +125,21 @@ class Store:
             if column not in meal_columns:
                 self.db.execute(f"ALTER TABLE meals ADD COLUMN {column} TEXT")
         self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS meal_request ON meals(person_id, request_id)")
+        draft_columns = {row["name"] for row in self.db.execute("PRAGMA table_info(drafts)")}
+        for column in ["client_id", "captured_at"]:
+            if column not in draft_columns:
+                self.db.execute(f"ALTER TABLE drafts ADD COLUMN {column} TEXT")
+        # A phone retrying an upload sends the same client_id, so it gets the first draft back.
+        self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS draft_upload ON drafts(person_id, client_id)")
         self.db.commit()
+
+    def fail_interrupted_drafts(self) -> None:
+        """Call when the server starts: estimates run in its process, so any still analyzing were cut off."""
+        with self.lock, self.db:
+            self.db.execute(
+                "UPDATE drafts SET status = 'failed', error = 'The estimate was interrupted. Try again.'"
+                " WHERE status = 'analyzing'"
+            )
 
     def ensure_people(self, names: list[str]) -> None:
         with self.lock, self.db:
@@ -185,7 +227,9 @@ class Store:
         model: str | None,
         photo_key: str | None = None,
         request_id: str | None = None,
+        draft_id: int | None = None,
     ) -> dict[str, Any]:
+        """Save a meal log. With draft_id, the draft becomes the meal and keeps its photo."""
         meal_totals = totals(items)
         with self.lock, self.db:
             cursor = self.db.execute(
@@ -209,6 +253,8 @@ class Store:
             )
             if photo_key:
                 self.db.execute("DELETE FROM photo_cleanup WHERE photo_key = ?", (photo_key,))
+            if draft_id is not None:
+                self.db.execute("DELETE FROM drafts WHERE id = ?", (draft_id,))
         return self.meal(cursor.lastrowid)
 
     @locked
@@ -231,8 +277,113 @@ class Store:
     @locked
     def photo_keys(self) -> list[str]:
         return [row[0] for row in self.db.execute(
-            "SELECT DISTINCT photo_key FROM meals WHERE photo_key IS NOT NULL ORDER BY photo_key"
+            "SELECT photo_key FROM meals WHERE photo_key IS NOT NULL"
+            " UNION SELECT photo_key FROM drafts ORDER BY photo_key"
         )]
+
+    def add_draft(
+        self,
+        *,
+        person_id: int,
+        photo_key: str,
+        meal_type: str | None,
+        note: str | None,
+        client_id: str | None = None,
+        captured_at: str | None = None,
+    ) -> dict[str, Any]:
+        with self.lock, self.db:
+            cursor = self.db.execute(
+                "INSERT INTO drafts (person_id, photo_key, meal_type, note, status, created_at, client_id, captured_at)"
+                " VALUES (?, ?, ?, ?, 'analyzing', ?, ?, ?)",
+                (
+                    person_id,
+                    photo_key,
+                    meal_type,
+                    note,
+                    datetime.now().astimezone().isoformat(timespec="seconds"),
+                    client_id,
+                    captured_at,
+                ),
+            )
+            self.db.execute("DELETE FROM photo_cleanup WHERE photo_key = ?", (photo_key,))
+        return self.draft(cursor.lastrowid)
+
+    @locked
+    def draft(self, draft_id: int) -> dict[str, Any] | None:
+        row = self.db.execute("SELECT * FROM drafts WHERE id = ?", (draft_id,)).fetchone()
+        return _draft(row) if row else None
+
+    @locked
+    def draft_for_upload(self, person_id: int, client_id: str) -> dict[str, Any] | None:
+        row = self.db.execute(
+            "SELECT * FROM drafts WHERE person_id = ? AND client_id = ?", (person_id, client_id)
+        ).fetchone()
+        return _draft(row) if row else None
+
+    @locked
+    def drafts(self, person_id: int) -> list[dict[str, Any]]:
+        return [_draft(row) for row in self.db.execute("SELECT * FROM drafts WHERE person_id = ? ORDER BY id", (person_id,))]
+
+    def retry_draft(self, draft_id: int) -> bool:
+        """Mark a failed draft as analyzing again; False if it is not failed."""
+        with self.lock, self.db:
+            return self.db.execute(
+                "UPDATE drafts SET status = 'analyzing', error = NULL WHERE id = ? AND status = 'failed'", (draft_id,)
+            ).rowcount > 0
+
+    def finish_draft(self, draft_id: int, *, result: dict[str, Any] | None = None, error: str | None = None) -> None:
+        """Record the analysis outcome. A draft saved or discarded meanwhile is left alone."""
+        with self.lock, self.db:
+            self.db.execute(
+                "UPDATE drafts SET status = ?, result_json = ?, error = ? WHERE id = ? AND status = 'analyzing'",
+                ("failed" if result is None else "ready", None if result is None else json.dumps(result), error, draft_id),
+            )
+
+    def log_analysis_attempt(
+        self,
+        *,
+        person_id: int,
+        draft_id: int,
+        attempt: int,
+        started_at: datetime,
+        seconds: float,
+        error: str | None = None,
+        model: str | None = None,
+        output_tokens: int | None = None,
+    ) -> None:
+        with self.lock, self.db:
+            self.db.execute(
+                "INSERT INTO analysis_attempts"
+                " (person_id, draft_id, attempt, started_at, seconds, ok, error, model, output_tokens)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    person_id,
+                    draft_id,
+                    attempt,
+                    started_at.isoformat(timespec="seconds"),
+                    round(seconds, 2),
+                    error is None,
+                    error,
+                    model,
+                    output_tokens,
+                ),
+            )
+
+    @locked
+    def analysis_attempts(self, since: datetime) -> list[dict[str, Any]]:
+        rows = self.db.execute(
+            "SELECT * FROM analysis_attempts WHERE started_at >= ? ORDER BY id", (since.isoformat(timespec="seconds"),)
+        )
+        return [dict(row) | {"ok": bool(row["ok"])} for row in rows]
+
+    def delete_draft(self, draft_id: int) -> bool:
+        with self.lock, self.db:
+            row = self.db.execute("SELECT photo_key FROM drafts WHERE id = ?", (draft_id,)).fetchone()
+            if row is None:
+                return False
+            self.db.execute("INSERT OR IGNORE INTO photo_cleanup VALUES (?)", (row["photo_key"],))
+            self.db.execute("DELETE FROM drafts WHERE id = ?", (draft_id,))
+            return True
 
     @locked
     def request_meal(self, person_id: int, request_id: str) -> dict | None:
@@ -315,6 +466,21 @@ class Store:
         return {
             row["eaten_on"]: {"meals": row["meals"], **{key: round(row[key], 1) for key in NUTRIENTS}} for row in rows
         }
+
+
+def _draft(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "person_id": row["person_id"],
+        "photo_key": row["photo_key"],
+        "meal_type": row["meal_type"],
+        "note": row["note"],
+        "status": row["status"],
+        "result": json.loads(row["result_json"]) if row["result_json"] else None,
+        "error": row["error"],
+        "created_at": row["created_at"],
+        "captured_at": row["captured_at"],
+    }
 
 
 def _meal(row: sqlite3.Row) -> dict[str, Any]:

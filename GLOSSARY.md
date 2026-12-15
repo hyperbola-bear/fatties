@@ -20,6 +20,12 @@ The person whose food a meal log records. Each person creates and deletes only t
 The most recently saved meal log, regardless of when the food was eaten.
 _Avoid_: Latest meal, when the intended ordering could be ambiguous
 
+**Pending photo** (draft):
+An uploaded meal photo that is being estimated, or is ready to review, but is not yet a meal log. Only its owner sees it; saving turns it into a meal log, discarding deletes it and its photo.
+
+**Waiting upload**:
+A chosen photo the server has not stored yet. The phone keeps it and retries until the upload succeeds, then it becomes a pending photo. _Avoid_: outbox (the code's name for where the phone keeps it).
+
 **Food item**:
 One component of a meal with its own portion and estimated nutrients.
 
