@@ -7,10 +7,9 @@ const NUTRIENTS = [
   { key: "fat_g", label: "Fat", short: "fat", unit: "g" },
   { key: "sugar_g", label: "Sugar", short: "sugar", unit: "g" },
 ];
-const SCALES = [0.5, 0.75, 1, 1.25, 1.5, 2];
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
-const state = { config: null, people: [], me: null, view: "log", day: null, period: "day", estimate: null, photo: null };
+const state = { config: null, people: [], me: null, view: "log", day: null, period: "day", estimate: null, drafts: [], uploads: [] };
 const $ = (id) => document.getElementById(id);
 
 function store(key, value) {
@@ -52,8 +51,17 @@ const fmt = (n) => Math.round(n).toLocaleString();
 const amount = (n, unit) => `${fmt(n)}${unit}`;
 const personColor = (person) => `var(--person-${(state.people.indexOf(person) % 2) + 1})`;
 
+// A failed request carries the HTTP status, or 0 when the server was never reached or took longer than timeout ms.
 async function api(path, options = {}) {
-  const response = await fetch(path, options);
+  const { timeout, ...init } = options;
+  const controller = timeout ? new AbortController() : null;
+  const timer = controller && setTimeout(() => controller.abort(), timeout);
+  let response;
+  try { response = await fetch(path, controller ? { ...init, signal: controller.signal } : init); }
+  catch (_) {
+    const message = controller?.signal.aborted ? "The connection timed out" : "Couldn't reach Fatties";
+    throw Object.assign(new Error(message), { status: 0 });
+  } finally { clearTimeout(timer); }
   if (response.status === 204) return null;
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -135,12 +143,19 @@ function longDate(iso) {
   return new Date(`${iso}T00:00:00Z`).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 }
 
+function card(...children) {
+  return el("article", { class: "card panel" }, el("div", { class: "card-body" }, ...children));
+}
+function field(text, control, extra = {}) {
+  return el("fieldset", { class: "fieldset", ...extra }, el("legend", { class: "fieldset-legend" }, text), control);
+}
+
 function planLine(plan) {
   if (!plan) return null;
   const parts = [`Plan day ${plan.day_number}`];
   if (plan.weight_kg && plan.target_weight_kg) parts.push(`${plan.weight_kg} → ${plan.target_weight_kg} kg`);
   if (plan.finish_on) parts.push(`goal around ${longDate(plan.finish_on)}`);
-  return el("p", { class: "small" }, parts.join(" · "));
+  return el("p", { class: "hint" }, parts.join(" · "));
 }
 
 function noPlanText(person) {
@@ -152,22 +167,18 @@ function dayCard(entry) {
   const { person, consumed, target, meals } = entry;
   const color = personColor(state.people.find((p) => p.id === person.id));
   const head = el("div", { class: "person-head" }, el("span", { class: "dot", style: `background:${color}` }), el("h3", {}, person.name));
-  const mealList = meals.length ? el("ul", { class: "meals" }, meals.map(mealRow)) : el("p", { class: "empty" }, "Nothing logged.");
+  const mealList = meals.length ? el("ul", { class: "list meals" }, meals.map(mealRow)) : el("p", { class: "empty" }, "Nothing logged.");
   if (!target) {
-    return el(
-      "article",
-      { class: "card" },
+    return card(
       head,
       el("div", { class: "hero" }, el("strong", {}, fmt(consumed.kcal)), el("span", {}, "kcal eaten")),
-      el("p", { class: "small" }, NUTRIENTS.slice(1).map((n) => `${n.label} ${amount(consumed[n.key], n.unit)}`).join(" · ")),
-      el("p", { class: "small" }, noPlanText(person)),
+      el("p", { class: "hint" }, NUTRIENTS.slice(1).map((n) => `${n.label} ${amount(consumed[n.key], n.unit)}`).join(" · ")),
+      el("p", { class: "hint" }, noPlanText(person)),
       mealList,
     );
   }
   const left = target.kcal - consumed.kcal;
-  return el(
-    "article",
-    { class: "card" },
+  return card(
     head,
     planLine(entry.plan),
     el(
@@ -203,7 +214,7 @@ function options(pairs, selected) {
 
 function currentPlan(person) {
   const plan = person.plan;
-  if (!plan) return el("p", { class: "small" }, person.id === state.me ? "No plan yet. Fill this in and start one; Track comparisons begin from that day." : "Your partner has not started a plan yet.");
+  if (!plan) return el("p", { class: "hint" }, person.id === state.me ? "No plan yet. Fill this in and start one; Track comparisons begin from that day." : "Your partner has not started a plan yet.");
   const d = plan.details;
   const t = plan.targets;
   return el(
@@ -216,21 +227,21 @@ function currentPlan(person) {
 }
 
 function planCard(person) {
-  if (person.id !== state.me) return el("article", { class: "card" }, el("h3", {}, person.name), currentPlan(person), el("p", { class: "small" }, "Your partner's plan is read-only."));
+  if (person.id !== state.me) return card(el("div", { class: "person-head" }, el("span", { class: "dot", style: `background:${personColor(person)}` }), el("h3", {}, person.name)), currentPlan(person), el("p", { class: "hint" }, "Your partner's plan is read-only."));
   const color = personColor(person);
   const last = person.plan?.details || {};
-  const status = el("p", { class: "status", role: "status" });
+  const status = el("p", { class: "status-text", role: "status" });
   const result = el("div", { class: "plan-result" });
-  const number = (value, attrs = {}) => el("input", { type: "number", inputmode: "decimal", value: value ?? "", ...attrs });
+  const number = (value, attrs = {}) => el("input", { class: "input", type: "number", inputmode: "decimal", value: value ?? "", ...attrs });
   const form = {
     weight_kg: number(last.weight_kg, { step: 0.1, placeholder: "kg" }),
     target_weight_kg: number(last.target_weight_kg, { step: 0.1, placeholder: "kg" }),
     height_cm: number(last.height_cm, { step: 1, placeholder: "cm" }),
     age: number(last.age, { step: 1, inputmode: "numeric" }),
-    sex: el("select", {}, options([["female", "Female"], ["male", "Male"]], last.sex)),
-    activity: el("select", {}, options(EXERCISE, last.activity || "moderate")),
-    pace_kg_per_week: el("select", {}, options(PACES, last.target_date ? 0.5 : last.pace_kg_per_week || 0.5)),
-    target_date: el("input", { type: "date", value: last.target_date || "", min: shiftDate(state.config.today, 7) }),
+    sex: el("select", { class: "select" }, options([["female", "Female"], ["male", "Male"]], last.sex)),
+    activity: el("select", { class: "select" }, options(EXERCISE, last.activity || "moderate")),
+    pace_kg_per_week: el("select", { class: "select" }, options(PACES, last.target_date ? 0.5 : last.pace_kg_per_week || 0.5)),
+    target_date: el("input", { class: "input", type: "date", value: last.target_date || "", min: shiftDate(state.config.today, 7) }),
   };
   const inputs = () => {
     const body = {};
@@ -241,12 +252,12 @@ function planCard(person) {
     return body;
   };
   const fail = (error) => {
-    status.className = "status error";
+    status.className = "status-text error";
     status.textContent = error.message;
   };
 
   const workOut = async () => {
-    status.className = "status";
+    status.className = "status-text";
     status.textContent = "";
     let preview;
     try {
@@ -257,9 +268,9 @@ function planCard(person) {
     }
     const p = preview.plan;
     const fields = {};
-    const field = (n) => {
-      fields[n.key] = el("input", { type: "number", inputmode: "numeric", min: 0, step: 1, value: preview.targets[n.key] });
-      return el("label", { class: "grow", style: "flex-basis:96px" }, `${n.label}${n.unit ? " g" : " kcal"}${n.goal ? ", at least" : ", at most"}`, fields[n.key]);
+    const targetField = (n) => {
+      fields[n.key] = el("input", { class: "input", type: "number", inputmode: "numeric", min: 0, step: 1, value: preview.targets[n.key] });
+      return field(`${n.label}${n.unit ? " g" : " kcal"}${n.goal ? ", at least" : ", at most"}`, fields[n.key]);
     };
     const start = async () => {
       const targets = Object.fromEntries(NUTRIENTS.map((n) => [n.key, Number(fields[n.key].value)]));
@@ -283,34 +294,31 @@ function planCard(person) {
         el("div", { class: "hero" }, el("strong", {}, fmt(preview.targets.kcal)), el("span", {}, "kcal a day")),
         el(
           "p",
-          { class: "small" },
+          { class: "hint" },
           `You burn about ${fmt(p.maintenance_kcal)} kcal a day. Eating ${fmt(p.deficit_kcal)} less loses about ${p.pace_kg_per_week} kg a week, ` +
             `so ${p.weight_kg} → ${p.target_weight_kg} kg takes about ${Math.ceil(p.weeks)} weeks: around ${longDate(p.finish_on)}.`,
         ),
-        p.notes.length ? el("ul", { class: "small notes" }, p.notes.map((note) => el("li", {}, note))) : null,
-        el("p", { class: "small" }, "Daily targets. You can adjust them before starting."),
-        el("div", { class: "row" }, NUTRIENTS.map(field)),
-        el("button", { class: "primary", onclick: start }, person.plan ? "Start new plan from today" : "Start plan today"),
-        person.plan ? el("p", { class: "small" }, "Days before today keep the old plan's targets.") : null,
+        p.notes.length ? el("ul", { class: "hint notes" }, p.notes.map((note) => el("li", {}, note))) : null,
+        el("p", { class: "hint" }, "Daily targets. You can adjust them before starting."),
+        el("div", { class: "form-grid" }, NUTRIENTS.map(targetField)),
+        el("button", { class: "btn btn-primary", onclick: start }, person.plan ? "Start new plan from today" : "Start plan today"),
+        person.plan ? el("p", { class: "hint" }, "Days before today keep the old plan's targets.") : null,
       ),
     );
     result.scrollIntoView({ behavior: "smooth", block: "nearest" });
   };
 
-  const label = (text, node, extra = {}) => el("label", { class: "grow", ...extra }, text, node);
-  return el(
-    "article",
-    { class: "card" },
+  return card(
     el("div", { class: "person-head" }, el("span", { class: "dot", style: `background:${color}` }), el("h3", {}, person.name)),
     currentPlan(person),
-    el("div", { class: "row" }, label("Current weight (kg)", form.weight_kg), label("Target weight (kg)", form.target_weight_kg)),
-    el("div", { class: "row" }, label("Height (cm)", form.height_cm), label("Age", form.age), label("Sex", form.sex)),
-    el("div", { class: "row" }, label("Exercise", form.activity), label("Pace", form.pace_kg_per_week)),
-    label("Reach it by (optional, replaces pace)", form.target_date),
-    el("button", { class: "ghost", onclick: workOut }, "Work out my targets"),
+    el("div", { class: "form-grid" }, field("Current weight (kg)", form.weight_kg), field("Target weight (kg)", form.target_weight_kg)),
+    el("div", { class: "form-grid" }, field("Height (cm)", form.height_cm), field("Age", form.age), field("Sex", form.sex)),
+    el("div", { class: "form-grid" }, field("Exercise", form.activity), field("Pace", form.pace_kg_per_week)),
+    field("Reach it by (optional, replaces pace)", form.target_date),
+    el("button", { class: "btn btn-soft btn-primary", onclick: workOut }, "Work out my targets"),
     status,
     result,
-    el("p", { class: "small" }, "Protein 1.8 g per kg of target weight, fat about 27% of calories, sugar under 10% (WHO), carbs the rest. Pace is capped at 1% of body weight a week. A starting point, not medical advice."),
+    el("p", { class: "hint" }, "Protein 1.8 g per kg of target weight, fat about 27% of calories, sugar under 10% (WHO), carbs the rest. Pace is capped at 1% of body weight a week. A starting point, not medical advice."),
   );
 }
 
@@ -324,17 +332,18 @@ async function loadTargets() {
 // ---------- identity and meals ----------
 function renderWho() {
   const person = state.people.find((p) => p.id === state.me);
-  $("who").replaceChildren(el("span", { class: "small" }, person ? `Logged in as ${person.name}` : ""));
+  $("who").replaceChildren(...(person ? [el("span", { class: "initials", "aria-hidden": "true" }, person.name.slice(0, 2)), el("span", {}, person.name)] : []));
   $("who").hidden = false;
 }
 
 function mealRow(meal) {
   const t = meal.totals;
-  return el("li", { class: "meal" },
-    el("a", { class: "title", href: `/?meal=${meal.id}`, onclick: (e) => { e.preventDefault(); openMeal(meal.id); } }, meal.title),
-    el("span", { class: "meta" }, [meal.eaten_at.slice(11, 16), meal.meal_type].filter(Boolean).join(" · ")),
-    el("span", { class: "macros" }, `${fmt(t.kcal)} kcal · C ${fmt(t.carbs_g)}g · P ${fmt(t.protein_g)}g · F ${fmt(t.fat_g)}g · S ${fmt(t.sugar_g)}g`),
-    meal.person_id === state.me ? el("button", { "aria-label": `Delete ${meal.title}`, onclick: async () => {
+  return el("li", { class: "list-row meal" },
+    el("div", { class: "list-col-grow" },
+      el("a", { class: "meal-link", href: `/?meal=${meal.id}`, onclick: (e) => { e.preventDefault(); openMeal(meal.id); } }, meal.title),
+      el("div", { class: "meta" }, [meal.eaten_at.slice(11, 16), meal.meal_type].filter(Boolean).join(" · ")),
+      el("div", { class: "macros" }, `${fmt(t.kcal)} kcal · C ${fmt(t.carbs_g)}g · P ${fmt(t.protein_g)}g · F ${fmt(t.fat_g)}g · S ${fmt(t.sugar_g)}g`)),
+    meal.person_id === state.me ? el("button", { class: "btn btn-ghost btn-sm", "aria-label": `Delete ${meal.title}`, onclick: async () => {
       if (!confirm(`Delete "${meal.title}" and its photo?`)) return;
       try { await api(`/api/meals/${meal.id}`, { method: "DELETE" }); toast("Meal deleted"); loadTrack(); }
       catch (error) { toast(error.message); }
@@ -344,26 +353,26 @@ function mealRow(meal) {
 async function openMeal(id) {
   show("meal");
   history.replaceState(null, "", `/?meal=${id}`);
-  $("meal-detail").replaceChildren(el("p", { class: "status" }, "Loading meal…"));
+  $("meal-detail").replaceChildren(el("p", { class: "status-text" }, "Loading meal…"));
   try {
     const meal = await api(`/api/meals/${id}`);
     if (state.view !== "meal") return;
-    const node = el("article", { class: "card" }, el("h2", {}, meal.title),
-      el("p", { class: "small" }, `${meal.person.name} · Eaten ${longDate(meal.eaten_on)} at ${meal.eaten_at.slice(11, 16)}`),
+    const node = card(el("h2", { class: "card-title" }, meal.title),
+      el("p", { class: "hint" }, `${meal.person.name} · Eaten ${longDate(meal.eaten_on)} at ${meal.eaten_at.slice(11, 16)}`),
       meal.has_photo ? el("img", { class: "meal-photo", src: `/api/meals/${id}/photo`, alt: meal.title,
-        onerror: (e) => { e.target.replaceWith(el("p", { class: "small" }, "Photo temporarily unavailable.")); } })
+        onerror: (e) => { e.target.replaceWith(el("p", { class: "hint" }, "Photo temporarily unavailable.")); } })
         : el("p", { class: "photo-placeholder" }, "No photo saved for this meal"),
       el("p", {}, NUTRIENTS.map((n) => `${n.label} ${amount(meal.totals[n.key], n.unit)}`).join(" · ")),
-      meal.note ? el("p", { class: "small" }, meal.note) : null,
+      meal.note ? el("p", { class: "hint" }, meal.note) : null,
       el("ul", { class: "notes" }, meal.items.map((item) => el("li", {}, `${item.name} · ${item.portion} · ${fmt(item.kcal)} kcal`))));
-    if (meal.person_id === state.me) node.append(el("button", { class: "ghost", onclick: async () => {
+    if (meal.person_id === state.me) node.firstChild.append(el("button", { class: "btn btn-ghost danger", onclick: async () => {
       if (!confirm(`Delete "${meal.title}" and its photo?`)) return;
       try { await api(`/api/meals/${id}`, { method: "DELETE" }); show("track"); }
       catch (error) { toast(error.message); }
     } }, "Delete my meal"));
     $("meal-detail").replaceChildren(node);
   } catch (error) {
-    if (error.status !== 401) $("meal-detail").replaceChildren(el("p", { class: "card" }, error.message));
+    if (error.status !== 401) $("meal-detail").replaceChildren(card(el("p", {}, error.message)));
   }
 }
 
@@ -455,40 +464,40 @@ function periodCard(entry, data) {
   const color = personColor(state.people.find((p) => p.id === entry.person.id));
   const average = entry.all_daily_average, target = entry.logged_days ? entry.average_target : null;
   const coverage = `${entry.all_logged_days}/${entry.elapsed_days} days logged`;
-  return el("article", { class: "card" },
+  return card(
     el("div", { class: "person-head" }, el("span", { class: "dot", style: `background:${color}` }), el("h3", {}, entry.person.name)),
     planLine(entry.plan),
     el("div", { class: "legend" }, el("span", {}, "Calories"), el("span", { class: "over-text" }, "Red = over target"), el("span", {}, "Dashed = target · – = no log")),
     periodChart(entry, data.period),
-    data.period === "year" ? el("p", { class: "small" }, "Each bar is a monthly average per logged day; target uses that month's logged plan days.") : null,
+    data.period === "year" ? el("p", { class: "hint" }, "Each bar is a monthly average per logged day; target uses that month's logged plan days.") : null,
     el("div", { class: "stats" },
       el("div", {}, el("strong", {}, entry.all_logged_days ? fmt(average.kcal) : "–"), el("span", {}, "avg kcal / logged day")),
       el("div", {}, el("strong", {}, `${entry.all_logged_days}/${entry.elapsed_days}`), el("span", {}, "days logged")),
       el("div", {}, el("strong", {}, fmt(entry.all_total.kcal)), el("span", {}, "kcal logged to date"))),
-    el("div", { class: "table-wrap" }, el("table", {},
+    el("div", { class: "table-wrap" }, el("table", { class: "table table-sm" },
       el("thead", {}, el("tr", {}, ["", "Avg/day", "Plan avg*", "vs previous"].map((text) => el("th", {}, text)))),
       el("tbody", {}, NUTRIENTS.map((n) => el("tr", {}, el("td", {}, n.label),
         el("td", {}, entry.all_logged_days ? amount(average[n.key], n.unit) : "–"),
         el("td", {}, target ? amount(target[n.key], n.unit) : "–"),
         el("td", {}, delta(entry.previous_period.change?.[n.key], n))))))),
-    el("p", { class: "small" }, `${coverage}. Missing days are not zero intake. *Plan averages use logged days with a plan; the intake average also includes logs before a plan started.`),
-    entry.planned_days_begun ? el("p", { class: "small" },
+    el("p", { class: "hint" }, `${coverage}. Missing days are not zero intake. *Plan averages use logged days with a plan; the intake average also includes logs before a plan started.`),
+    entry.planned_days_begun ? el("p", { class: "hint" },
       `${fmt(entry.total.kcal)} kcal logged against ${fmt(entry.target_to_date.kcal)} budgeted across ${entry.planned_days_begun} elapsed plan days. ` +
       `${entry.days_over_kcal} logged days over calories; ${entry.days_protein_hit} protein goals hit. ` +
-      (entry.unlogged_past_days ? `${entry.unlogged_past_days} past plan days have no logs, so the total is incomplete.` : "")) : el("p", { class: "small" }, "No elapsed plan days in this period."),
-    el("p", { class: "small" }, `Previous ${data.period}: ${longDate(entry.previous_period.start)} – ${longDate(entry.previous_period.end)} (${entry.previous_period.logged_days} logged days).`));
+      (entry.unlogged_past_days ? `${entry.unlogged_past_days} past plan days have no logs, so the total is incomplete.` : "")) : el("p", { class: "hint" }, "No elapsed plan days in this period."),
+    el("p", { class: "hint" }, `Previous ${data.period}: ${longDate(entry.previous_period.start)} – ${longDate(entry.previous_period.end)} (${entry.previous_period.logged_days} logged days).`));
 }
 
 function renderCompare(data) {
   const box = $("track-compare");
   box.hidden = data.people.length < 2;
-  box.replaceChildren(el("h3", {}, "Side by side"), el("p", { class: "small" }, "Average intake per logged day. Each person is compared against their own plan above."),
-    el("div", { class: "table-wrap" }, el("table", {},
+  box.replaceChildren(el("div", { class: "card-body" }, el("h3", { class: "card-title" }, "Side by side"), el("p", { class: "hint" }, "Average intake per logged day. Each person is compared against their own plan above."),
+    el("div", { class: "table-wrap" }, el("table", { class: "table table-sm" },
       el("thead", {}, el("tr", {}, el("th", {}, ""), data.people.map((p) => el("th", {}, p.person.name)))),
-      el("tbody", {}, NUTRIENTS.map((n) => el("tr", {}, el("td", {}, n.label), data.people.map((p) => el("td", {}, p.all_logged_days ? amount(p.all_daily_average[n.key], n.unit) : "–"))))))));
+      el("tbody", {}, NUTRIENTS.map((n) => el("tr", {}, el("td", {}, n.label), data.people.map((p) => el("td", {}, p.all_logged_days ? amount(p.all_daily_average[n.key], n.unit) : "–")))))))));
 }
 
-// ---------- photo analysis and adjustments ----------
+// ---------- capture ----------
 function guessMealType() {
   const h = new Date().getHours();
   return h < 5 ? "supper" : h < 11 ? "breakfast" : h < 15 ? "lunch" : h < 17 ? "snack" : h < 21 ? "dinner" : "supper";
@@ -496,7 +505,7 @@ function guessMealType() {
 async function shrinkPhoto(file) {
   const url = URL.createObjectURL(file);
   try {
-    const image = await new Promise((resolve, reject) => { const img = new Image(); img.onload = () => resolve(img); img.onerror = () => reject(new Error("Try a JPEG or another readable photo.")); img.src = url; });
+    const image = await new Promise((resolve, reject) => { const img = new Image(); img.onload = () => resolve(img); img.onerror = () => reject(new Error("Couldn't read this photo. Try a JPEG or another photo.")); img.src = url; });
     const ratio = Math.min(1, 1568 / Math.max(image.naturalWidth, image.naturalHeight));
     const canvas = document.createElement("canvas");
     canvas.width = Math.round(image.naturalWidth * ratio); canvas.height = Math.round(image.naturalHeight * ratio);
@@ -506,104 +515,284 @@ async function shrinkPhoto(file) {
     return blob;
   } finally { URL.revokeObjectURL(url); }
 }
-function localNow() {
-  const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16);
+const pad = (n) => String(n).padStart(2, "0");
+function localDateTime(date = new Date()) {
+  const d = new Date(date); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16);
+}
+function isoWithOffset(date) {
+  const offset = -date.getTimezoneOffset(), abs = Math.abs(offset);
+  return `${localDateTime(date)}:${pad(date.getSeconds())}${offset < 0 ? "-" : "+"}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
 }
 function scaled(entry) { return FattiesAdjustments.scaled(entry, state.estimate.mealScale); }
 function currentItems() { return state.estimate.items.filter((entry) => !entry.removed).map(scaled); }
-let photoVersion = 0;
+
+// ---------- outbox: a chosen photo stays on this phone until the server has stored it ----------
+const UPLOAD_TIMEOUT_MS = 90000;
+const UPLOAD_RETRY_SECONDS = [2, 4, 8, 16, 32, 60];  // then every minute while the app is open
+const outbox = {
+  db: null,
+  open() {
+    if (!window.indexedDB) return Promise.resolve(null);
+    this.db ||= new Promise((resolve) => {
+      const request = indexedDB.open("fatties", 1);
+      request.onupgradeneeded = () => request.result.createObjectStore("uploads", { keyPath: "id" });
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => resolve(null);
+    });
+    return this.db;
+  },
+  async run(mode, work) {
+    const db = await this.open();
+    if (!db) throw new Error("no IndexedDB");
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("uploads", mode), request = work(tx.objectStore("uploads"));
+      tx.oncomplete = () => resolve(request.result);
+      tx.onerror = tx.onabort = () => reject(tx.error);
+    });
+  },
+  all() { return this.run("readonly", (s) => s.getAll()).catch(() => []); },
+  save(u) {
+    const { id, personId, photo, mealType, note, capturedAt, status, error } = u;
+    return this.run("readwrite", (s) => s.put({ id, personId, photo, mealType, note, capturedAt, status, error }));
+  },
+  remove(id) { return this.run("readwrite", (s) => s.delete(id)).catch(() => {}); },
+};
+
+let draftTimer = null, draftRequest = 0;
+async function uploadPhotos(files) {
+  const mealType = $("meal-type").value, note = $("note").value.trim(), capturedAt = isoWithOffset(new Date());
+  $("note").value = "";
+  if (files.length) toast(files.length > 1 ? `Uploading ${files.length} photos` : "Uploading your photo");
+  for (const file of files) {
+    const upload = { id: crypto.randomUUID(), personId: state.me, mealType, note, capturedAt, status: "uploading", attempts: 0, previewURL: URL.createObjectURL(file) };
+    state.uploads.push(upload); renderPending();
+    try { upload.photo = await shrinkPhoto(file); }
+    catch (error) { upload.status = "rejected"; upload.error = error.message; renderPending(); continue; }
+    // Kept before sending, so a closed app or lost signal can't lose the photo.
+    try { await outbox.save(upload); } catch (_) { upload.unsaved = true; }
+    sendUpload(upload);
+  }
+}
+async function sendUpload(upload) {
+  if (upload.sending || !upload.photo || !state.uploads.includes(upload)) return;
+  clearTimeout(upload.timer); upload.sending = true; upload.status = "uploading"; upload.error = null; renderPending();
+  const form = new FormData();
+  form.append("photo", upload.photo, "meal.jpg"); form.append("client_id", upload.id); form.append("captured_at", upload.capturedAt);
+  if (upload.mealType) form.append("meal_type", upload.mealType);
+  if (upload.note) form.append("note", upload.note);
+  try {
+    const draft = await api("/api/drafts", { method: "POST", body: form, timeout: UPLOAD_TIMEOUT_MS });
+    await outbox.remove(upload.id);
+    // Discarded while it was on its way: the server has it now, so discard it there.
+    if (!state.uploads.includes(upload)) { if (state.me === upload.personId) api(`/api/drafts/${draft.id}`, { method: "DELETE" }).catch(() => {}); return; }
+    state.uploads = state.uploads.filter((u) => u !== upload);
+    state.drafts = [...state.drafts.filter((d) => d.id !== draft.id), { ...draft, previewURL: upload.previewURL }];
+    renderPending(); scheduleDraftPoll(2000);
+  } catch (error) {
+    if (!state.uploads.includes(upload)) return;  // logged out (it waits in the outbox) or discarded
+    upload.error = error.message;
+    if (error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500) {
+      const wait = UPLOAD_RETRY_SECONDS[Math.min(upload.attempts, UPLOAD_RETRY_SECONDS.length - 1)];
+      upload.attempts += 1; upload.status = "waiting";
+      upload.timer = setTimeout(() => sendUpload(upload), wait * 1000);
+    } else {
+      upload.status = "rejected";  // the server refused this photo; retrying the same request won't help
+      outbox.save(upload).catch(() => {});
+    }
+    renderPending();
+  } finally { upload.sending = false; }
+}
+function retryWaitingUploads() {
+  for (const upload of state.uploads) if (upload.status === "waiting") { upload.attempts = 0; sendUpload(upload); }
+}
+async function resumeUploads() {
+  for (const saved of await outbox.all()) {
+    if (saved.personId !== state.me || state.uploads.some((u) => u.id === saved.id)) continue;
+    const upload = { ...saved, attempts: 0, previewURL: URL.createObjectURL(saved.photo) };
+    state.uploads.push(upload);
+    if (upload.status !== "rejected") sendUpload(upload);
+  }
+  renderPending();
+}
+function dropUpload(upload) {
+  if (!confirm("Discard this photo? It hasn't been uploaded, so it won't be saved.")) return;
+  clearTimeout(upload.timer);
+  state.uploads = state.uploads.filter((u) => u !== upload);
+  outbox.remove(upload.id);
+  URL.revokeObjectURL(upload.previewURL); renderPending();
+}
+
+// ---------- pending drafts ----------
+async function loadDrafts() {
+  if (state.me == null) return;
+  clearTimeout(draftTimer);
+  const request = ++draftRequest;
+  try {
+    const drafts = await api("/api/drafts");
+    if (request !== draftRequest || state.me == null) return;
+    const before = new Map(state.drafts.map((d) => [d.id, d]));
+    state.drafts = drafts.map((d) => ({ ...d, previewURL: before.get(d.id)?.previewURL }));
+    const finished = drafts.filter((d) => before.get(d.id)?.status === "analyzing" && d.status !== "analyzing");
+    if (finished.length && state.view !== "log") toast(finished.length > 1 ? `${finished.length} estimates are ready to review` : `${finished[0].result?.meal_title || "An estimate"} is ready to review`);
+    if (state.estimate?.draftId && !drafts.some((d) => d.id === state.estimate.draftId)) { state.estimate = null; renderEstimate(); }
+    renderPending();
+  } catch (_) { /* Keep the last list; the next poll or visit tries again. */ }
+  if (state.drafts.some((d) => d.status === "analyzing")) scheduleDraftPoll(3000);
+}
+function scheduleDraftPoll(ms) { clearTimeout(draftTimer); draftTimer = setTimeout(loadDrafts, ms); }
+
+const smallButton = (label, onclick, kind = "btn-soft") => el("button", { type: "button", class: `btn btn-sm ${kind}`, onclick }, label);
+function pendingRow({ thumb, title, meta, status, error, actions, current, busy }) {
+  return el("li", { class: `list-row pending-row${current ? " current" : ""}`, "data-status": status },
+    thumb ? el("img", { class: "thumb", src: thumb, alt: "" }) : el("span", { class: "thumb" }),
+    el("div", { class: "pending-text list-col-grow" },
+      el("strong", {}, title),
+      el("span", { class: error ? "error-text" : "meta" }, busy ? el("span", { class: "loading loading-spinner loading-xs", "aria-hidden": "true" }) : null, error || meta)),
+    el("div", { class: "pending-actions" }, actions));
+}
+function draftTime(draft) { return new Date(draft.captured_at || draft.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); }
+function uploadRow(u) {
+  const discard = smallButton("Discard", () => dropUpload(u), "btn-ghost");
+  if (u.status === "uploading") return pendingRow({ thumb: u.previewURL, status: u.status, title: "Uploading…", meta: u.mealType, busy: true });
+  if (u.status === "waiting") {
+    const why = navigator.onLine === false ? "Offline" : u.error;
+    return pendingRow({ thumb: u.previewURL, status: u.status, title: "Waiting to upload", busy: true,
+      meta: `${why} · kept on this phone, trying again`, actions: [smallButton("Retry now", () => { u.attempts = 0; sendUpload(u); }), discard] });
+  }
+  return pendingRow({ thumb: u.previewURL, status: u.status, title: "Couldn't upload", error: u.error,
+    actions: u.photo ? [smallButton("Retry", () => sendUpload(u)), discard] : [discard] });
+}
+function draftRow(d) {
+  const thumb = d.previewURL || `/api/drafts/${d.id}/photo?thumbnail=true`;
+  const meta = [d.meal_type, draftTime(d)].filter(Boolean).join(" · ");
+  if (d.status === "analyzing") return pendingRow({ thumb, status: d.status, title: "Estimating…", meta, busy: true });
+  if (d.status === "failed") return pendingRow({ thumb, status: d.status, title: "Couldn't estimate", error: d.error,
+    actions: [smallButton("Retry", () => retryDraft(d)), smallButton("Discard", () => discardDraft(d), "btn-ghost")] });
+  const result = d.result || {}, current = state.estimate?.draftId === d.id;
+  return pendingRow({ thumb, status: d.status, title: result.is_food ? result.meal_title : "Not a meal", current,
+    meta: [result.is_food ? `${fmt(result.totals?.kcal || 0)} kcal` : "No food found", meta].join(" · "),
+    actions: [smallButton(current ? "Reviewing" : "Review", () => reviewDraft(d), current ? "btn-ghost" : "btn-primary")] });
+}
+function renderPending() {
+  const rows = [...state.uploads.map(uploadRow), ...[...state.drafts].reverse().map(draftRow)];
+  $("pending").hidden = !rows.length;
+  $("pending-count").textContent = rows.length;
+  $("pending-list").replaceChildren(...rows);
+  const ready = state.drafts.filter((d) => d.status === "ready").length;
+  $("log-badge").textContent = ready || ""; $("log-badge").hidden = !ready;
+  $("log-badge").setAttribute("aria-label", `${ready} ready to review`);
+}
+async function retryDraft(draft) {
+  try { const updated = await api(`/api/drafts/${draft.id}/retry`, { method: "POST" }); Object.assign(draft, updated); renderPending(); scheduleDraftPoll(2000); }
+  catch (error) { toast(error.message); loadDrafts(); }
+}
+async function discardDraft(draft) {
+  if (!confirm("Discard this photo? It won't be saved.")) return;
+  try {
+    await api(`/api/drafts/${draft.id}`, { method: "DELETE" });
+    state.drafts = state.drafts.filter((d) => d.id !== draft.id);
+    if (state.estimate?.draftId === draft.id) { state.estimate = null; renderEstimate(); }
+    renderPending();
+  } catch (error) { toast(error.message); loadDrafts(); }
+}
+function reviewDraft(draft) {
+  const result = draft.result;
+  state.estimate = { ...result, draftId: draft.id, mealScale: 1, requestId: crypto.randomUUID(),
+    meal_type: draft.meal_type || guessMealType(), note: draft.note || "", eaten_at: localDateTime(draft.captured_at || draft.created_at),
+    items: (result.items || []).map(FattiesAdjustments.create) };
+  renderEstimate(); renderPending();
+  $("estimate").scrollIntoView({ behavior: "smooth", block: "start" });
+}
 function setupLog() {
   $("meal-type").replaceChildren(...state.config.meal_types.map((type) => el("option", { value: type }, type)));
   $("meal-type").value = guessMealType();
-  $("photo").addEventListener("change", async (e) => {
-    const file = e.target.files[0]; if (!file) return;
-    const version = ++photoVersion;
-    state.estimate = null; state.photo = null; $("estimate").replaceChildren(); $("analyze").disabled = true;
-    $("preview").hidden = true;
-    try {
-      const photo = await shrinkPhoto(file);
-      if (version !== photoVersion) return;
-      state.photo = photo;
-      if (state.previewURL) URL.revokeObjectURL(state.previewURL);
-      state.previewURL = URL.createObjectURL(photo); $("preview").src = state.previewURL;
-      $("preview").hidden = false; $("photo-hint").hidden = true; $("analyze").disabled = false;
-      $("analyze-status").textContent = "";
-    } catch (error) { $("analyze-status").textContent = error.message; }
+  // No capture attribute, so iPhone offers Take Photo, Photo Library and Choose File.
+  $("photo-input").addEventListener("change", (e) => {
+    const files = [...e.target.files]; e.target.value = "";
+    uploadPhotos(files);
   });
-  $("photo-form").addEventListener("submit", async (e) => {
-    e.preventDefault(); if (!state.photo) return;
-    const version = photoVersion, photo = state.photo, form = new FormData();
-    form.append("photo", photo, "meal.jpg"); form.append("meal_type", $("meal-type").value); form.append("note", $("note").value);
-    $("analyze").disabled = true; $("analyze-status").textContent = "Estimating…";
-    try {
-      const result = await api("/api/analyze", { method: "POST", body: form });
-      if (version !== photoVersion || state.me == null) return;
-      state.estimate = { ...result, photo, mealScale: 1, requestId: crypto.randomUUID(), items: result.items.map(FattiesAdjustments.create) };
-      $("analyze-status").textContent = ""; renderEstimate();
-      $("estimate").scrollIntoView({ behavior: "smooth", block: "start" });
-    } catch (error) { if (version === photoVersion) $("analyze-status").textContent = error.message; }
-    finally { if (version === photoVersion && state.photo) $("analyze").disabled = false; }
-  });
+  window.addEventListener("online", retryWaitingUploads);
 }
 
-function portionControl(label, value, apply) {
-  const output = el("output", {}, `×${value.toFixed(2)}`);
-  const range = el("input", { type: "range", min: 0.5, max: 2, step: 0.05, value, "aria-label": label,
+// ---------- review ----------
+function sliderRow(label, range, value) {
+  return el("div", { class: "slider-row" }, el("label", { for: range.id }, label), range, value);
+}
+function labelled(kind, text, control) {
+  return el("label", { class: `${kind} field-input` }, el("span", { class: "label" }, text), control);
+}
+function portionControl(id, label, value, apply, color) {
+  const output = el("output", { for: id }, `×${value.toFixed(2)}`);
+  const range = el("input", { id, class: `range range-sm ${color}`, type: "range", min: 0.5, max: 2, step: 0.05, value, "aria-label": label,
     oninput: (e) => { apply(Number(e.target.value)); updateEstimate(); } });
-  const shortcuts = SCALES.map((scale) => el("button", { type: "button", "data-scale": scale,
-    onclick: () => { apply(scale); updateEstimate(); } }, `×${scale}`));
-  return { range, output, shortcuts, node: el("div", { class: "portion-control" },
-    el("label", {}, label, range), output, el("div", { class: "scale", role: "group", "aria-label": `${label} shortcuts` }, shortcuts)) };
+  return { range, output };
 }
 function syncPortion(control, value, removed = false) {
   control.range.value = value; control.range.disabled = removed;
   control.output.textContent = `×${value.toFixed(2)}`;
   control.range.setAttribute("aria-valuetext", `${Math.round(value * 100)} percent of estimated portion`);
-  for (const button of control.shortcuts) { button.setAttribute("aria-pressed", String(!removed && Math.abs(Number(button.dataset.scale) - value) < 0.001)); button.disabled = removed; }
 }
+const CONFIDENCE_BADGE = { high: "badge-success", medium: "badge-warning", low: "badge-error" };
 function renderEstimate() {
   const est = state.estimate;
   if (!est) return $("estimate").replaceChildren();
-  if (!est.is_food) return $("estimate").replaceChildren(el("div", { class: "card" }, el("h3", {}, "No food found"), el("p", {}, est.description)));
-  const title = el("input", { value: est.meal_title, maxlength: 200, "aria-label": "Meal name", oninput: (e) => { est.meal_title = e.target.value; } });
-  est.eaten_at = est.eaten_at || localNow();
+  const discard = el("button", { type: "button", class: "btn btn-ghost btn-lg", onclick: () => { const draft = state.drafts.find((d) => d.id === est.draftId); if (draft) discardDraft(draft); } }, "Discard");
+  if (!est.is_food) return $("estimate").replaceChildren(card(el("h3", { class: "card-title" }, "No food found"), el("p", { class: "hint" }, est.description), discard));
+  const me = state.people.find((p) => p.id === state.me);
+  const title = el("input", { class: "input input-ghost meal-name", value: est.meal_title, maxlength: 200, "aria-label": "Meal name", oninput: (e) => { est.meal_title = e.target.value; } });
+  const mealType = el("select", { "aria-label": "Meal", onchange: (e) => { est.meal_type = e.target.value; } },
+    state.config.meal_types.map((type) => el("option", { value: type, selected: type === est.meal_type }, type)));
   const when = el("input", { type: "datetime-local", value: est.eaten_at, "aria-label": "Eaten at", onchange: (e) => { est.eaten_at = e.target.value; } });
-  est.totalNodes = NUTRIENTS.map((n) => el("strong"));
-  est.portionUI = portionControl("Whole meal portion", est.mealScale, (value) => { est.mealScale = value; });
-  est.saveButton = el("button", { class: "primary", onclick: saveMeal }, `Save for ${state.people.find((p) => p.id === state.me)?.name || "me"}`);
-  est.panel = el("fieldset", { class: "card" }, el("label", {}, "Meal", title),
-    el("div", { class: "totals", "aria-live": "polite" }, NUTRIENTS.map((n, i) => el("div", {}, est.totalNodes[i], el("span", {}, n.short)))),
-    est.portionUI.node, el("p", { class: "small" }, est.description), est.items.map(itemRow),
-    el("button", { class: "ghost", onclick: () => { est.mealScale = 1; est.items.forEach(FattiesAdjustments.reset); updateEstimate(); } }, "Reset to estimate"),
-    el("p", { class: "small" }, `Confidence: ${est.overall_confidence}. ${[...(est.assumptions || []), ...(est.warnings || [])].join(" ")}`),
-    el("label", {}, "Eaten at", when), est.saveButton);
+  const note = el("input", { value: est.note, maxlength: 500, placeholder: "optional", "aria-label": "Note", oninput: (e) => { est.note = e.target.value; } });
+  est.totalNodes = NUTRIENTS.map(() => el("strong"));
+  est.dailyKcal = me?.plan?.targets?.kcal || null;
+  est.ring = el("div", { class: "radial-progress", role: "progressbar", "aria-valuemin": 0, "aria-valuemax": 100 }, el("span", {}, est.totalNodes[0], el("small", {}, "kcal")));
+  est.portionUI = portionControl("meal-portion", "Whole meal portion", est.mealScale, (value) => { est.mealScale = value; }, "range-primary");
+  est.saveButton = el("button", { class: "btn btn-primary btn-lg", onclick: saveMeal }, `Save for ${me?.name || "me"}`);
+  const notes = [...(est.assumptions || []), ...(est.warnings || [])];
+  est.panel = el("fieldset", { class: "card panel review" }, el("div", { class: "card-body" },
+    el("div", { class: "review-head" }, el("img", { class: "thumb large", src: `/api/drafts/${est.draftId}/photo?thumbnail=true`, alt: "" }), title),
+    el("div", { class: "totals-strip", "aria-live": "polite" }, est.ring,
+      el("div", { class: "totals" }, NUTRIENTS.slice(1).map((n, i) => el("div", {}, est.totalNodes[i + 1], el("span", {}, n.short))))),
+    sliderRow("Whole meal", est.portionUI.range, est.portionUI.output),
+    el("div", { class: "items" }, est.items.map(itemRow)),
+    el("div", { class: "review-fields" }, el("label", { class: "select field-input" }, mealType), el("label", { class: "input field-input" }, when),
+      labelled("input", "Note", note)),
+    el("details", { class: "collapse collapse-plus about" },
+      el("summary", { class: "collapse-title" }, "About this estimate",
+        el("span", { class: `badge badge-sm badge-soft ${CONFIDENCE_BADGE[est.overall_confidence] || ""}` }, `${est.overall_confidence} confidence`)),
+      el("div", { class: "collapse-content" }, el("p", {}, est.description), notes.length ? el("ul", {}, notes.map((n) => el("li", {}, n))) : null,
+        el("button", { type: "button", class: "btn btn-ghost btn-sm", onclick: () => { est.mealScale = 1; est.items.forEach(FattiesAdjustments.reset); updateEstimate(); } }, "Reset everything to the estimate"))),
+    el("div", { class: "review-actions" }, est.saveButton, discard)));
   $("estimate").replaceChildren(est.panel);
   updateEstimate();
 }
 function itemRow(entry) {
+  const index = state.estimate.items.indexOf(entry);
   const ui = { macros: {} }; entry.ui = ui;
-  ui.energy = el("span", { class: "macros" }); ui.description = el("p", { class: "small" });
-  ui.summary = el("p", { class: "macros" });
-  ui.portion = portionControl(`${entry.base.name} portion`, entry.scale, (value) => { entry.scale = value; });
-  const controls = NUTRIENTS.slice(1).map((n) => {
-    const id = `macro-${state.estimate.items.indexOf(entry)}-${n.key}`;
+  ui.energy = el("span", { class: "kcal" }); ui.summary = el("span", { class: "item-macros" });
+  ui.description = el("p", { class: "portion-text" });
+  ui.portion = portionControl(`portion-${index}`, `${entry.base.name} portion`, entry.scale, (value) => { entry.scale = value; }, "range-secondary");
+  const rows = NUTRIENTS.slice(1).map((n) => {
+    const id = `macro-${index}-${n.key}`;
     const update = (e) => {
       if (e.target.value === "") return;
       FattiesAdjustments.setMacro(entry, n.key, Number(e.target.value), state.estimate.mealScale);
       e.target.value = scaled(entry)[n.key]; updateEstimate();
     };
-    const range = el("input", { id, type: "range", min: 0, max: Math.max(100, entry.base[n.key] * 4), step: 0.1,
+    const range = el("input", { id, class: "range range-xs", type: "range", min: 0, max: Math.max(100, entry.base[n.key] * 4), step: 0.1,
       "aria-label": `${entry.base.name} ${n.label} grams`, oninput: update });
     const number = el("input", { type: "number", min: 0, max: 10000, step: 0.1, inputmode: "decimal",
       "aria-label": `${entry.base.name} ${n.label} exact grams`, onchange: update });
     ui.macros[n.key] = { range, number };
-    return el("div", { class: "macro-control" }, el("label", { for: id }, `${n.label} (g)`), range, number);
+    return sliderRow(n.label, range, el("label", { class: "input grams" }, number, "g"));
   });
-  ui.remove = el("button", { class: "ghost", onclick: () => { entry.removed = !entry.removed; updateEstimate(); } }, "Remove");
-  ui.node = el("details", { class: "item" }, el("summary", {}, el("span", { class: "name" }, entry.base.name), ui.energy),
-    ui.description, ui.summary, ui.portion.node, ...controls,
-    el("p", { class: "small" }, "Grams reflect the current portion. Calories update automatically. Sugar is included in carbs."),
-    el("div", { class: "row" }, ui.remove, el("button", { class: "ghost", onclick: () => { FattiesAdjustments.reset(entry); updateEstimate(); } }, "Reset this food")));
+  ui.remove = el("button", { type: "button", class: "btn btn-ghost btn-sm danger", onclick: () => { entry.removed = !entry.removed; updateEstimate(); } }, "Remove");
+  ui.node = el("details", { class: "item collapse collapse-arrow" },
+    el("summary", { class: "collapse-title" }, el("span", { class: "item-title" }, el("span", { class: "name" }, entry.base.name), ui.summary), ui.energy),
+    el("div", { class: "collapse-content" }, ui.description, sliderRow("Portion", ui.portion.range, ui.portion.output), rows,
+      el("div", { class: "item-actions" }, ui.remove,
+        el("button", { type: "button", class: "btn btn-ghost btn-sm", onclick: () => { FattiesAdjustments.reset(entry); updateEstimate(); } }, "Reset"))));
   return ui.node;
 }
 function updateEstimate() {
@@ -612,9 +801,9 @@ function updateEstimate() {
   syncPortion(est.portionUI, est.mealScale);
   for (const entry of est.items) {
     const item = scaled(entry), ui = entry.ui;
-    ui.energy.textContent = `${fmt(item.kcal)} kcal`; ui.node.classList.toggle("removed", entry.removed);
+    ui.energy.textContent = entry.removed ? "removed" : `${fmt(item.kcal)} kcal`; ui.node.classList.toggle("removed", entry.removed);
     ui.description.textContent = `${item.portion} · about ${fmt(item.estimated_weight_g)}g`;
-    ui.summary.textContent = NUTRIENTS.slice(1).map((n) => `${n.label} ${amount(item[n.key], n.unit)}`).join(" · ");
+    ui.summary.textContent = `C ${fmt(item.carbs_g)} · P ${fmt(item.protein_g)} · F ${fmt(item.fat_g)} · S ${fmt(item.sugar_g)}`;
     syncPortion(ui.portion, entry.scale, entry.removed); ui.remove.textContent = entry.removed ? "Undo removal" : "Remove";
     for (const n of NUTRIENTS.slice(1)) {
       const { range, number } = ui.macros[n.key];
@@ -625,32 +814,32 @@ function updateEstimate() {
     }
   }
   const items = currentItems();
-  NUTRIENTS.forEach((n, i) => { est.totalNodes[i].textContent = amount(items.reduce((sum, item) => sum + item[n.key], 0), n.unit); });
+  const totals = Object.fromEntries(NUTRIENTS.map((n) => [n.key, items.reduce((sum, item) => sum + item[n.key], 0)]));
+  NUTRIENTS.forEach((n, i) => { est.totalNodes[i].textContent = i === 0 ? fmt(totals.kcal) : amount(totals[n.key], n.unit); });
+  const share = est.dailyKcal ? Math.round((totals.kcal / est.dailyKcal) * 100) : 0;
+  est.ring.style.setProperty("--value", Math.min(100, share));
+  est.ring.classList.toggle("over", share > 100);
+  est.ring.setAttribute("aria-valuenow", Math.min(100, share));
+  est.ring.setAttribute("aria-label", est.dailyKcal ? `${fmt(totals.kcal)} kcal, ${share}% of your ${fmt(est.dailyKcal)} kcal day` : `${fmt(totals.kcal)} kcal`);
   est.saveButton.disabled = !items.length || !!est.saving;
 }
 async function saveMeal() {
   const est = state.estimate; if (!est || est.saving) return;
-  const person = state.me;
-  const payload = { person_id: person, request_id: est.requestId, eaten_at: est.eaten_at || localNow(),
-    meal_type: $("meal-type").value, title: est.meal_title || "Meal", note: $("note").value || null,
+  const payload = { person_id: state.me, request_id: est.requestId, draft_id: est.draftId, eaten_at: est.eaten_at || localDateTime(),
+    meal_type: est.meal_type, title: est.meal_title || "Meal", note: est.note.trim() || null,
     items: est.items.filter((entry) => !entry.removed).map((entry) => FattiesAdjustments.scaled(entry, est.mealScale)), model: est.model };
   est.saving = true; updateEstimate();
-  const formControls = [...$("photo-form").querySelectorAll("input, select, button")].map((control) => ({ control, disabled: control.disabled }));
-  formControls.forEach(({ control }) => { control.disabled = true; });
   try {
-    const encoded = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result.split(",")[1]); reader.onerror = () => reject(new Error("Could not read the photo.")); reader.readAsDataURL(est.photo); });
-    await api("/api/meals", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...payload, photo_base64: encoded }) });
+    await api("/api/meals", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
     if (state.estimate !== est) return;
-    state.estimate = null; state.photo = null; ++photoVersion;
-    $("photo").value = ""; $("note").value = ""; $("preview").hidden = true; $("photo-hint").hidden = false; $("analyze").disabled = true;
-    if (state.previewURL) URL.revokeObjectURL(state.previewURL); state.previewURL = null;
-    renderEstimate(); toast("Saved"); state.day = state.config.today; state.period = "day"; show("track");
+    const draft = state.drafts.find((d) => d.id === est.draftId);
+    if (draft?.previewURL) URL.revokeObjectURL(draft.previewURL);
+    state.drafts = state.drafts.filter((d) => d.id !== est.draftId);
+    state.estimate = null; renderEstimate(); renderPending(); toast("Saved");
+    // Stay on Log while other photos are waiting; otherwise show today's progress.
+    if (!state.drafts.length && !state.uploads.length) { state.day = state.config.today; state.period = "day"; show("track"); }
   } catch (error) { toast(`Not saved: ${error.message}`); }
-  finally {
-    formControls.forEach(({ control, disabled }) => { control.disabled = disabled; });
-    if (!state.photo) $("analyze").disabled = true;
-    if (state.estimate === est) { est.saving = false; updateEstimate(); }
-  }
+  finally { if (state.estimate === est) { est.saving = false; updateEstimate(); } }
 }
 
 // ---------- widget setup ----------
@@ -702,19 +891,23 @@ function show(view) {
   if (view !== "meal") { store("fatties.view", view); history.replaceState(null, "", location.pathname); }
   if (view !== "widget") { $("widget-code").value = ""; $("widget-code-box").hidden = true; }
   hideTip();
-  for (const tab of document.querySelectorAll(".tabs button")) tab.setAttribute("aria-selected", String(tab.dataset.view === view));
+  for (const tab of document.querySelectorAll(".tabs button")) {
+    tab.setAttribute("aria-selected", String(tab.dataset.view === view));
+    tab.classList.toggle("dock-active", tab.dataset.view === view || (view === "meal" && tab.dataset.view === "track"));
+  }
   for (const section of document.querySelectorAll(".view")) section.hidden = section.id !== `view-${view}`;
-  const load = { track: loadTrack, targets: loadTargets, widget: loadWidget }[view];
+  const load = { log: loadDrafts, track: loadTrack, targets: loadTargets, widget: loadWidget }[view];
   if (load) Promise.resolve().then(load).catch((error) => toast(error.message));
 }
 function showLogin(detail) {
-  ++trackRequest; ++photoVersion;
-  state.me = null; state.people = []; state.estimate = null; state.photo = null;
-  if (state.previewURL) URL.revokeObjectURL(state.previewURL); state.previewURL = null;
-  for (const id of ["track-people", "track-compare", "target-people", "estimate", "meal-detail"]) $(id).replaceChildren();
-  $("preview").removeAttribute("src"); $("preview").hidden = true;
+  ++trackRequest; ++draftRequest; clearTimeout(draftTimer);
+  for (const upload of state.uploads) clearTimeout(upload.timer);  // they wait in the outbox for the next login
+  for (const item of [...state.uploads, ...state.drafts]) if (item.previewURL) URL.revokeObjectURL(item.previewURL);
+  state.me = null; state.people = []; state.estimate = null; state.drafts = []; state.uploads = [];
+  for (const id of ["track-people", "track-compare", "target-people", "estimate", "meal-detail", "pending-list"]) $(id).replaceChildren();
+  $("pending").hidden = true; $("log-badge").hidden = true;
   $("widget-code").value = ""; $("widget-code-box").hidden = true;
-  hideTip(); $("who").hidden = true; document.querySelector(".tabs").hidden = true;
+  hideTip(); $("who").hidden = true; document.querySelector(".tabs").hidden = true; $("pending-count").textContent = "";
   for (const section of document.querySelectorAll(".view")) section.hidden = section.id !== "view-login";
   $("login-status").textContent = detail?.passwords_set === false ? "No passwords are set. Set your account passwords on the server first." : "";
   $("login-name").focus();
@@ -738,7 +931,7 @@ async function init() {
   state.config = await api("/api/config"); state.people = await api("/api/people"); state.me = session.person.id;
   state.day = state.config.today; state.period = ["day", "week", "month", "year"].includes(store("fatties.period")) ? store("fatties.period") : "day";
   $("signed-in-as").textContent = `Logged in as ${session.person.name}.`; document.querySelector(".tabs").hidden = false;
-  renderWho(); setupLog(); setupWidget();
+  renderWho(); setupLog(); setupWidget(); loadDrafts(); resumeUploads();
   for (const tab of document.querySelectorAll(".tabs button")) tab.addEventListener("click", () => show(tab.dataset.view));
   $("track-period").addEventListener("change", (e) => { state.period = e.target.value; store("fatties.period", state.period); loadTrack(); });
   $("track-date").addEventListener("change", (e) => { if (e.target.value && e.target.validity.valid) { state.day = e.target.value; loadTrack(); } });
@@ -756,6 +949,7 @@ async function init() {
   }
   document.addEventListener("visibilitychange", async () => {
     if (document.hidden || state.me == null) return;
+    loadDrafts(); retryWaitingUploads();
     try { const config = await api("/api/config"); if (state.day === state.config.today) state.day = config.today; state.config = config; if (state.view === "track") loadTrack(); }
     catch (_) { /* The existing page remains useful while offline. */ }
   });

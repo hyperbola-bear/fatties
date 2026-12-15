@@ -1,4 +1,5 @@
-"""Private photo storage. Uploads occur only when a meal is saved, never on analysis."""
+"""Private photo storage. A photo is kept while its draft is pending and after it is saved as a meal;
+discarding the draft or deleting the meal removes it."""
 
 from __future__ import annotations
 
@@ -89,7 +90,9 @@ class R2Photos:
             aws_access_key_id=settings.r2_access_key_id,
             aws_secret_access_key=settings.r2_secret_access_key,
             region_name="auto",
-            config=Config(connect_timeout=5, read_timeout=10, retries={"max_attempts": 1}),
+            # A quick second try covers a dropped connection; the phone retries the whole
+            # upload with backoff if storage stays down.
+            config=Config(connect_timeout=5, read_timeout=10, retries={"mode": "standard", "max_attempts": 2}),
         )
 
     def put(self, key: str, photo: bytes, thumbnail: bytes) -> None:

@@ -1,8 +1,12 @@
 """HTTP API and the phone web app.
 
-Flow: the phone posts a photo to /api/analyze and gets an estimate back
-without anything being saved. The person adjusts portions, then posts the
-final items to /api/meals. /api/day and /api/week compare against targets.
+Flow: the phone posts a photo to /api/drafts and gets a pending draft back as
+soon as the photo is stored; Claude estimates it in the background, retrying
+failures that may pass after RETRY_DELAYS. The phone keeps the photo and retries
+the upload itself until the server has stored it. The phone polls /api/drafts, the
+person reviews a ready draft and adjusts portions, then posts the final items
+to /api/meals with the draft's id, which turns the draft into a meal log and
+keeps its photo. /api/track compares against targets.
 
 Browser API routes need a login cookie, except login/logout/session. Two
 dedicated read-only widget routes require a scoped bearer credential instead.
@@ -14,7 +18,9 @@ from __future__ import annotations
 import base64
 import binascii
 import logging
+import re
 import threading
+import time
 import uuid
 from datetime import date, datetime
 from pathlib import Path
@@ -22,7 +28,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
@@ -43,6 +49,11 @@ logger = logging.getLogger(__name__)
 # Checked when the name is unknown, so a wrong name takes as long as a wrong password.
 _DUMMY_HASH = hash_password("not-a-real-password")
 MAX_NOTE_CHARS = 500
+# Seconds to wait before each retry of an estimate that failed in a way that may pass
+# (timeout, rate limit, overload, network). Five attempts in all, then the draft fails.
+RETRY_DELAYS = (2, 4, 8, 16)
+MAX_RETRY_AFTER = 60
+UPLOAD_ID = re.compile(r"[A-Za-z0-9-]{8,64}")
 
 
 class Login(BaseModel):
@@ -98,14 +109,17 @@ class NewMeal(BaseModel):
     items: list[Item] = Field(min_length=1)
     model: str | None = None
     photo_base64: str | None = Field(default=None, max_length=7_000_000)
+    # A ready draft from /api/drafts: the meal keeps its photo and the draft goes away.
+    draft_id: int | None = None
     request_id: uuid.UUID | None = None
 
 
 def create_app(settings: Settings, *, analyzer: Analyzer | None = None, store: Store | None = None,
-               photo_storage: PhotoStorage | None = None) -> FastAPI:
+               photo_storage: PhotoStorage | None = None, retry_delays: tuple[float, ...] = RETRY_DELAYS) -> FastAPI:
     tz = ZoneInfo(settings.timezone)
     store = store or Store(settings.db_path)
     store.ensure_people(settings.people)
+    store.fail_interrupted_drafts()
     photos = photo_storage or make_photo_storage(settings)
     photo_lock = threading.RLock()
     if settings.public_url:
@@ -250,21 +264,153 @@ def create_app(settings: Settings, *, analyzer: Analyzer | None = None, store: S
         store.save_plan(person_id, today(), targets, details)
         return store.person(person_id)
 
-    @app.post("/api/analyze")
-    async def analyze(
+    def store_photo(data: bytes) -> str:
+        """Keep a private, cleaned copy of an uploaded photo; the caller must reference it or clean it up."""
+        try:
+            image, thumbnail = prepare_photo(data)
+        except PhotoError as exc:
+            raise HTTPException(400, str(exc)) from None
+        key = uuid.uuid4().hex
+        # Queued for cleanup until a meal or draft row claims it, so a crash leaves no orphan.
+        store.schedule_photo_cleanup(key)
+        try:
+            photos.put(key, image, thumbnail)
+        except (PhotoError, OSError):
+            cleanup_photos()
+            raise HTTPException(503, "photo storage is unavailable; nothing was saved. Please retry") from None
+        return key
+
+    def own_draft(request: Request, draft_id: int) -> dict:
+        draft = store.draft(draft_id)
+        person = logged_in(request)
+        # A partner's drafts are private until saved, so they look the same as missing ones.
+        if draft is None or person is None or draft["person_id"] != person["id"]:
+            raise HTTPException(404, "this photo has been saved, discarded or does not exist")
+        return draft
+
+    def public_draft(draft: dict) -> dict:
+        return {key: value for key, value in draft.items() if key != "photo_key"}
+
+    def analyze_draft(draft_id: int) -> None:
+        """Runs after the upload response, in a worker thread; the outcome lands on the draft.
+
+        Failures that may pass are retried after each of retry_delays (or longer when
+        the API asks), and every attempt's timing is recorded for tuning.
+        """
+        attempt = 0
+        while True:
+            draft = store.draft(draft_id)
+            if draft is None or draft["status"] != "analyzing":
+                return  # saved or discarded meanwhile
+            attempt += 1
+            started, clock = datetime.now().astimezone(), time.monotonic()
+            retryable, wait = False, None
+            try:
+                photo = check_photo("image/jpeg", photos.get(draft["photo_key"]))
+                result = analyzer.analyze(photo, meal_type=draft["meal_type"], note=draft["note"])
+            except AnalysisError as exc:
+                error, retryable, wait = str(exc), exc.retryable, exc.retry_after
+            except PhotoError:
+                error, retryable = "The photo could not be read from storage. Try again.", True
+            except Exception:
+                logger.exception("Estimating draft %s failed", draft_id)
+                error = "Something went wrong while estimating. Try again."
+            else:
+                seconds = time.monotonic() - clock
+                store.log_analysis_attempt(
+                    person_id=draft["person_id"], draft_id=draft_id, attempt=attempt, started_at=started,
+                    seconds=seconds, model=result.get("model"), output_tokens=result.get("usage", {}).get("output_tokens"),
+                )
+                logger.info("Estimated draft %s in %.1fs (attempt %d)", draft_id, seconds, attempt)
+                store.finish_draft(draft_id, result=result)
+                return
+            seconds = time.monotonic() - clock
+            store.log_analysis_attempt(person_id=draft["person_id"], draft_id=draft_id, attempt=attempt,
+                                       started_at=started, seconds=seconds, error=error)
+            if not retryable or attempt > len(retry_delays):
+                logger.warning("Estimate for draft %s failed after %d attempt(s): %s", draft_id, attempt, error)
+                store.finish_draft(draft_id, error=error)
+                return
+            delay = max(retry_delays[attempt - 1], min(wait or 0, MAX_RETRY_AFTER))
+            logger.info("Estimate attempt %d for draft %s failed after %.1fs (%s); retrying in %ss",
+                        attempt, draft_id, seconds, error, delay)
+            time.sleep(delay)
+
+    @app.post("/api/drafts", status_code=202)
+    async def add_draft(
+        request: Request,
+        background: BackgroundTasks,
         photo: UploadFile = File(...),
         meal_type: str | None = Form(None),
         note: str | None = Form(None),
+        client_id: str | None = Form(None),
+        captured_at: str | None = Form(None),
     ) -> dict:
+        """Store the photo, then estimate it in the background.
+
+        client_id makes retries safe: the phone sends the same one until it gets an
+        answer, and a repeat returns the draft the first request made.
+        captured_at is when the phone took or picked the photo, which may be well
+        before an upload that waited for a connection.
+        """
+        person = logged_in(request)
+        if person is None:
+            raise HTTPException(401, "log in first")
         if meal_type and meal_type not in MEAL_TYPES:
             raise HTTPException(400, f"meal_type must be one of {', '.join(MEAL_TYPES)}")
+        if client_id is not None and not UPLOAD_ID.fullmatch(client_id):
+            raise HTTPException(400, "client_id must be 8 to 64 letters, digits or dashes")
         note = (note or "").strip()[:MAX_NOTE_CHARS] or None
+        captured = None
+        if captured_at:
+            try:
+                parsed = datetime.fromisoformat(captured_at)
+            except ValueError:
+                raise HTTPException(400, "captured_at must be an ISO date and time") from None
+            captured = (parsed if parsed.tzinfo else parsed.replace(tzinfo=tz)).isoformat(timespec="seconds")
+        data = await photo.read(5 * 1024 * 1024 + 1)
+
+        def save() -> tuple[dict, bool]:
+            with photo_lock:
+                if client_id and (existing := store.draft_for_upload(person["id"], client_id)):
+                    return existing, False
+                key = store_photo(data)
+                draft = store.add_draft(person_id=person["id"], photo_key=key, meal_type=meal_type or None,
+                                        note=note, client_id=client_id, captured_at=captured)
+                return draft, True
+
+        draft, created = await run_in_threadpool(save)
+        if created:
+            background.add_task(analyze_draft, draft["id"])
+        return public_draft(draft)
+
+    @app.get("/api/drafts")
+    def list_drafts(request: Request) -> list:
+        person = logged_in(request)
+        return [public_draft(draft) for draft in store.drafts(person["id"])] if person else []
+
+    @app.post("/api/drafts/{draft_id}/retry", status_code=202)
+    def retry_draft(draft_id: int, request: Request, background: BackgroundTasks) -> dict:
+        own_draft(request, draft_id)
+        if not store.retry_draft(draft_id):
+            raise HTTPException(409, "only a photo whose estimate failed can be retried")
+        background.add_task(analyze_draft, draft_id)
+        return public_draft(store.draft(draft_id))
+
+    @app.delete("/api/drafts/{draft_id}", status_code=204)
+    def discard_draft(draft_id: int, request: Request) -> None:
+        with photo_lock:
+            own_draft(request, draft_id)
+            store.delete_draft(draft_id)
+            cleanup_photos()
+
+    @app.get("/api/drafts/{draft_id}/photo")
+    def draft_photo(draft_id: int, request: Request, thumbnail: bool = False) -> Response:
+        draft = own_draft(request, draft_id)
         try:
-            checked = check_photo(photo.content_type or "", await photo.read(5 * 1024 * 1024 + 1))
-            # The SDK call blocks, so it runs off the event loop.
-            return await run_in_threadpool(analyzer.analyze, checked, meal_type=meal_type or None, note=note)
-        except AnalysisError as exc:
-            raise HTTPException(exc.status, {"message": str(exc), "retryable": exc.retryable}) from None
+            return Response(photos.get(draft["photo_key"], thumbnail=thumbnail), media_type="image/jpeg")
+        except PhotoError:
+            raise HTTPException(503, "photo temporarily unavailable") from None
 
     @app.post("/api/meals", status_code=201)
     def add_meal(meal: NewMeal, request: Request) -> dict:
@@ -288,23 +434,24 @@ def create_app(settings: Settings, *, analyzer: Analyzer | None = None, store: S
                     raise HTTPException(409, "this save already completed with different details; open Track to review it before logging again")
                 return previous
             key = None
-            if meal.photo_base64:
+            if meal.draft_id is not None:
+                if meal.photo_base64:
+                    raise HTTPException(400, "send either a draft or a photo, not both")
+                draft = own_draft(request, meal.draft_id)
+                if draft["status"] != "ready":
+                    raise HTTPException(409, "this photo is still being estimated")
+                key = draft["photo_key"]
+            elif meal.photo_base64:
                 try:
-                    image, thumbnail = prepare_photo(base64.b64decode(meal.photo_base64, validate=True))
-                except (PhotoError, binascii.Error, ValueError) as exc:
-                    raise HTTPException(400, str(exc) if isinstance(exc, PhotoError) else "invalid photo encoding") from None
-                key = uuid.uuid4().hex
-                store.schedule_photo_cleanup(key)
-                try:
-                    photos.put(key, image, thumbnail)
-                except (PhotoError, OSError):
-                    cleanup_photos()
-                    raise HTTPException(503, "photo storage is unavailable; your meal has not been saved. Please retry") from None
+                    data = base64.b64decode(meal.photo_base64, validate=True)
+                except (binascii.Error, ValueError):
+                    raise HTTPException(400, "invalid photo encoding") from None
+                key = store_photo(data)
             try:
                 saved = store.add_meal(
                     person_id=meal.person_id, eaten_at=eaten_at, meal_type=meal.meal_type,
                     title=meal.title.strip(), note=meal.note, items=cleaned["items"], model=meal.model,
-                    photo_key=key, request_id=request_id,
+                    photo_key=key, request_id=request_id, draft_id=meal.draft_id,
                 )
             except Exception:
                 cleanup_photos()
@@ -467,6 +614,42 @@ def set_password_command(argv: list[str]) -> None:
     print(f"Password set for {person['name']}. Devices signed in with an old password are signed out.")
 
 
+def timings_report(attempts: list[dict]) -> str:
+    """How long estimates take, to check ATTEMPT_TIMEOUT_SECONDS and RETRY_DELAYS against real use."""
+    if not attempts:
+        return "No estimates recorded in this period."
+    ok = sorted(a["seconds"] for a in attempts if a["ok"])
+    failed = [a for a in attempts if not a["ok"]]
+    drafts = {a["draft_id"] for a in attempts}
+    retried = {a["draft_id"] for a in attempts if a["attempt"] > 1}
+
+    def pct(p: float) -> str:
+        return f"{ok[min(len(ok) - 1, int(p * len(ok)))]:.1f}s"
+
+    lines = [f"{len(attempts)} attempts for {len(drafts)} photos; {len(retried)} photos needed a retry."]
+    if ok:
+        lines.append(f"Successful attempts: {len(ok)}. Median {pct(0.5)}, 90% under {pct(0.9)}, "
+                     f"99% under {pct(0.99)}, slowest {ok[-1]:.1f}s.")
+    if failed:
+        lines.append(f"Failed attempts: {len(failed)}.")
+        counts: dict[str, int] = {}
+        for attempt in failed:
+            counts[attempt["error"]] = counts.get(attempt["error"], 0) + 1
+        lines += [f"  {count} × {error}" for error, count in sorted(counts.items(), key=lambda kv: -kv[1])]
+    return "\n".join(lines)
+
+
+def timings_command(argv: list[str]) -> None:
+    import argparse
+    from datetime import timedelta
+
+    parser = argparse.ArgumentParser(prog="fatties timings", description="Show how long photo estimates take.")
+    parser.add_argument("--days", type=int, default=30, help="how many days back to look (default 30)")
+    args = parser.parse_args(argv)
+    store = Store(Settings.load().db_path)
+    print(timings_report(store.analysis_attempts(datetime.now().astimezone() - timedelta(days=args.days))))
+
+
 def main(argv: list[str] | None = None) -> None:
     import argparse
     import sys
@@ -476,6 +659,8 @@ def main(argv: list[str] | None = None) -> None:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["set-password"]:
         return set_password_command(argv[1:])
+    if argv[:1] == ["timings"]:
+        return timings_command(argv[1:])
     if argv[:1] == ["migrate-photos-to-r2"]:
         from .photo_migration import migrate_photos_command
 
@@ -491,6 +676,7 @@ def main(argv: list[str] | None = None) -> None:
     if not store.anyone_has_password():
         names = " and ".join(settings.people)
         print(f"No passwords are set, so nobody can log in. Run 'fatties set-password NAME' for {names}.")
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     uvicorn.run(create_app(settings, store=store), host=args.host, port=args.port)
 
 

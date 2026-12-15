@@ -7,13 +7,21 @@ each person ate with their own daily and weekly targets.
 
 ## What it does
 
-- **Log**: take a photo, add an optional note ("ate half", "kopi siew dai"),
-  and get an estimate per item. Scale any item (x0.5 to x2) or remove it, then
-  save it to your own account. The whole meal and individual foods have portion
-  sliders and shortcut buttons. Expand a food to correct carbs, protein, fat,
-  and sugar with sliders or exact gram inputs. Calories update automatically;
-  portion changes preserve corrections proportionally. Reset restores the estimate.
-  Photos are retained only when you save a meal, in private storage.
+- **Log**: tap **Upload meal** and the iPhone offers Take Photo, Photo
+  Library or Choose File (several at once is fine), with an optional meal type
+  and note ("ate half", "kopi siew dai"). Photos upload straight away and
+  Claude estimates them in the background, so you can keep going or close the
+  app. Until the server has stored a photo, the phone keeps a copy and retries
+  the upload by itself (after 2, 4, 8, 16, 32 seconds, then every minute, and
+  as soon as the connection comes back), so a weak signal or a closed app never
+  loses it. Each photo waits under **Pending** (uploading, estimating, ready
+  to review, or failed with Retry), privately for you, until you save or
+  discard it. Reviewing shows the totals and one row per food: drag a slider
+  or type grams to change the whole meal's portion, a food's portion, or its
+  carbs, protein, fat and sugar. Calories update automatically; portion
+  changes preserve corrections proportionally. Reset restores the estimate.
+  Photos are kept in private storage while pending and once saved; discarding
+  a pending photo deletes it.
 - **Track**: one dropdown for Day, Week (Monday–Sunday), Month, and Year,
   previous/next navigation and a date picker. Both partners' history remains
   visible. Daily/monthly charts, averages per logged day, logging coverage,
@@ -61,7 +69,7 @@ cp .env.example .env    # then put your Anthropic API key in it
 
 Open http://localhost:8000 and log in with a name from `FATTIES_PEOPLE` and
 its password. Set `FATTIES_ANALYZER=fake` to try the app without spending API
-credits.
+credits; it waits four seconds per photo so you can see the Pending list.
 
 ## Login
 
@@ -130,7 +138,19 @@ with R2 credentials configured to copy and verify existing photos before switchi
 
 ## How the estimate works
 
-`fatties/analysis.py` sends one Messages API request with the photo as an
+Uploads go to `/api/drafts`, which stores the photo first and answers at
+once; the estimate runs after the response, in the server process, and the
+page polls until it is ready. Each upload carries an id from the phone, so a
+retried upload returns the first one's draft instead of making a second.
+A restart of the server marks unfinished estimates as failed so they can be
+retried.
+
+Each call to Claude gets 120 seconds. A failure that may pass (timeout, rate
+limit, overload, network) is retried after 2, 4, 8 and 16 seconds, or later if
+the API asks; after five attempts the photo shows as failed with Retry. Every
+attempt's time is recorded, and `fatties timings` (add `--days 7` for a shorter
+window) prints the median, 90th and 99th percentile and the failures, to check
+those numbers against real use. `fatties/analysis.py` sends one Messages API request with the photo as an
 image block and a strict JSON schema under `output_config.format`. The prompt
 and schema come from the `meal_photo_analysis` workflow in my-harness, with
 calories added per item. The app then cleans the answer: negative numbers
@@ -150,6 +170,11 @@ US$0.03 per photo.
 .venv/bin/ruff check .
 node --test tests/*.test.cjs
 ```
+
+The look comes from [daisyUI](https://daisyui.com) components with the theme in
+`fatties/static/style.css`. There is no build step: `fatties/static/daisyui.css`
+is a committed subset made by `python scripts/vendor_daisyui.py`; rerun it after
+adding a component to its list.
 
 For the optional isolated browser test (fake analysis, temporary data, no API spend):
 

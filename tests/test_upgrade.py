@@ -11,8 +11,8 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from test_app import PASSWORD, item, settings
 
-from fatties.analysis import FakeAnalyzer
-from fatties.app import create_app, set_password
+from fatties.analysis import AnalysisError, FakeAnalyzer
+from fatties.app import create_app, set_password, timings_report
 from fatties.photos import LocalPhotos, PhotoError, R2Photos, prepare_photo
 from fatties.store import Store
 from fatties.summary import period_summary
@@ -291,3 +291,127 @@ def test_r2_adapter_uses_private_s3_objects_without_live_network(tmp_path):
             stub.add_response("delete_object", {}, {"Bucket": "private-meals", "Key": f"meals/{key}/{name}.jpg"})
         adapter.delete(key)
         stub.assert_no_pending_responses()
+
+
+# ---------- pending drafts ----------
+
+
+def upload(client, **data):
+    response = client.post("/api/drafts", files={"photo": ("m.png", png(), "image/png")}, data=data)
+    assert response.status_code == 202, response.text
+    return response.json()
+
+
+def test_draft_is_private_until_saved_and_keeps_its_photo(pair):
+    polar, partner, store, photos, _ = pair
+    draft = upload(polar, meal_type="lunch", note="ate half")
+    assert draft["status"] == "analyzing" and draft["note"] == "ate half"
+    [ready] = polar.get("/api/drafts").json()
+    assert ready["status"] == "ready" and ready["result"]["items"]
+    assert len(photos.images) == 1
+    assert polar.get(f"/api/drafts/{draft['id']}/photo?thumbnail=true").content.startswith(b"\xff\xd8")
+
+    assert partner.get("/api/drafts").json() == []
+    assert partner.get(f"/api/drafts/{draft['id']}/photo").status_code == 404
+    assert partner.delete(f"/api/drafts/{draft['id']}").status_code == 404
+    stolen = partner.post("/api/meals", json={"person_id": 2, "title": "x", "items": [item()], "draft_id": draft["id"]})
+    assert stolen.status_code == 404
+
+    request_id = str(uuid.uuid4())
+    meal = log(polar, 1, draft_id=draft["id"], request_id=request_id)
+    assert meal["has_photo"] and polar.get("/api/drafts").json() == []
+    assert store.photo_key(meal["id"]) in photos.images and store.photo_cleanup_keys() == []
+    # A retried save is recognised by its request id even though the draft is gone.
+    assert log(polar, 1, draft_id=draft["id"], request_id=request_id)["id"] == meal["id"]
+    again = polar.post("/api/meals", json={"person_id": 1, "title": "Rice", "items": [item()], "draft_id": draft["id"]})
+    assert again.status_code == 404
+
+
+def test_discarding_a_draft_deletes_its_photo(pair):
+    polar, _, store, photos, _ = pair
+    draft = upload(polar)
+    assert polar.delete(f"/api/drafts/{draft['id']}").status_code == 204
+    assert photos.images == {} and store.photo_cleanup_keys() == []
+    assert polar.get(f"/api/drafts/{draft['id']}/photo").status_code == 404
+
+
+class Flaky(FakeAnalyzer):
+    def __init__(self, failures, *, retryable=True):
+        super().__init__()
+        self.failures, self.retryable, self.calls = failures, retryable, 0
+
+    def analyze(self, photo, **kwargs):
+        self.calls += 1
+        if self.failures:
+            self.failures -= 1
+            raise AnalysisError("Claude is busy", retryable=self.retryable)
+        return super().analyze(photo, **kwargs)
+
+
+def flaky_client(tmp_path, analyzer):
+    cfg = settings(tmp_path)
+    store = Store(cfg.db_path)
+    store.ensure_people(cfg.people)
+    set_password(store, "Polar", PASSWORD)
+    photos = MemoryPhotos()
+    client = TestClient(create_app(cfg, analyzer=analyzer, store=store, photo_storage=photos, retry_delays=(0, 0, 0, 0)))
+    client.post("/api/login", json={"name": "Polar", "password": PASSWORD})
+    return client, store, photos
+
+
+def test_estimates_that_may_pass_are_retried_and_every_attempt_is_timed(tmp_path):
+    analyzer = Flaky(2)
+    client, store, _ = flaky_client(tmp_path, analyzer)
+    upload(client)
+    [draft] = client.get("/api/drafts").json()
+    assert draft["status"] == "ready" and analyzer.calls == 3
+    attempts = store.analysis_attempts(datetime(2000, 1, 1).astimezone())
+    assert [(a["attempt"], a["ok"]) for a in attempts] == [(1, False), (2, False), (3, True)]
+    assert attempts[0]["error"] == "Claude is busy" and attempts[2]["model"] == "fake"
+    report = timings_report(attempts)
+    assert "3 attempts for 1 photos; 1 photos needed a retry." in report and "2 × Claude is busy" in report
+
+    # Five attempts in all, then the draft fails and keeps its photo for a manual retry.
+    analyzer = Flaky(99)
+    client, store, photos = flaky_client(tmp_path / "again", analyzer)
+    upload(client)
+    [draft] = client.get("/api/drafts").json()
+    assert draft["status"] == "failed" and analyzer.calls == 5 and len(photos.images) == 1
+
+
+def test_a_repeated_upload_returns_the_first_draft(pair):
+    polar, _, store, photos, _ = pair
+    first = upload(polar, client_id="phone-upload-1", captured_at="2026-12-15T08:05:00")
+    again = upload(polar, client_id="phone-upload-1", captured_at="2026-12-15T08:05:00")
+    assert again["id"] == first["id"] and len(photos.images) == 1 and len(store.drafts(1)) == 1
+    assert first["captured_at"] == "2026-12-15T08:05:00+08:00"
+    assert upload(polar, client_id="phone-upload-2")["id"] != first["id"]
+    bad = polar.post("/api/drafts", files={"photo": ("m.png", png(), "image/png")}, data={"client_id": "../x"})
+    assert bad.status_code == 400
+    bad = polar.post("/api/drafts", files={"photo": ("m.png", png(), "image/png")}, data={"captured_at": "yesterday"})
+    assert bad.status_code == 400
+
+
+def test_failed_estimate_can_be_retried_and_unready_drafts_cannot_be_saved(tmp_path):
+    client, _, _ = flaky_client(tmp_path, Flaky(1, retryable=False))
+    draft = upload(client)
+    [failed] = client.get("/api/drafts").json()
+    assert failed["status"] == "failed" and failed["error"] == "Claude is busy"
+    save = client.post("/api/meals", json={"person_id": 1, "title": "x", "items": [item()], "draft_id": draft["id"]})
+    assert save.status_code == 409
+    assert client.post(f"/api/drafts/{draft['id']}/retry").status_code == 202
+    assert client.get("/api/drafts").json()[0]["status"] == "ready"
+    assert client.post(f"/api/drafts/{draft['id']}/retry").status_code == 409
+
+
+def test_a_restart_fails_drafts_that_were_still_analyzing(tmp_path):
+    store = Store(tmp_path / "db.sqlite")
+    store.ensure_people(["Polar"])
+    draft = store.add_draft(person_id=1, photo_key="a" * 32, meal_type=None, note=None)
+    assert draft["status"] == "analyzing"
+    # Opening the database from a command such as `fatties timings` leaves running estimates alone.
+    assert Store(tmp_path / "db.sqlite").draft(draft["id"])["status"] == "analyzing"
+    reopened = Store(tmp_path / "db.sqlite")
+    create_app(settings(tmp_path), analyzer=FakeAnalyzer(), store=reopened, photo_storage=MemoryPhotos())
+    assert reopened.draft(draft["id"])["status"] == "failed"
+    assert reopened.photo_keys() == ["a" * 32]

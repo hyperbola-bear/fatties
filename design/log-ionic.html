@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Fatties · Log · Ionic 9 (iOS mode)</title>
+  <script>window.Ionic = { config: { mode: 'ios' } };</script>
+  <script type="module" src="https://cdn.jsdelivr.net/npm/@ionic/core@9.1.0/dist/ionic/ionic.esm.js"></script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@ionic/core@9.1.0/css/ionic.bundle.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@ionic/core@9.1.0/css/palettes/dark.system.css">
+  <style>
+    :root {
+      --ion-font-family: -apple-system, system-ui, "Segoe UI", sans-serif;
+      --ion-color-primary: #2a78d6;
+      --ion-color-primary-rgb: 42, 120, 214;
+      --ion-color-primary-contrast: #ffffff;
+      --ion-color-primary-contrast-rgb: 255, 255, 255;
+      --ion-color-primary-shade: #256abc;
+      --ion-color-primary-tint: #3f86da;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --ion-color-primary: #3987e5;
+        --ion-color-primary-rgb: 57, 135, 229;
+        --ion-color-primary-shade: #3277ca;
+        --ion-color-primary-tint: #4d93e8;
+      }
+    }
+    .ion-color-partner {
+      --ion-color-base: #eb6834;
+      --ion-color-base-rgb: 235, 104, 52;
+      --ion-color-contrast: #fff;
+      --ion-color-contrast-rgb: 255, 255, 255;
+      --ion-color-shade: #cf5c2e;
+      --ion-color-tint: #ed7748;
+    }
+
+    /* iOS grouped background: #f2f2f7 light, black + #1c1c1e cells in dark */
+    ion-content.grouped { --background: #f2f2f7; }
+    ion-toolbar.grouped-bar { --background: #f2f2f7; }
+    @media (prefers-color-scheme: dark) {
+      ion-content.grouped, ion-toolbar.grouped-bar { --background: #000; }
+      :root.ios { --ion-item-background: #1c1c1e; }
+    }
+
+    /* Phone-width column, centred on desktop */
+    ion-app { max-width: 430px; margin: 0 auto; box-shadow: 0 0 0 1px rgba(127,127,127,.15); }
+
+    .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+    .dot.p1 { background: #2a78d6; } .dot.p2 { background: #eb6834; }
+    .me { width: 30px; height: 30px; border-radius: 50%; background: var(--ion-color-primary); color: #fff;
+      display: grid; place-items: center; font: 600 13px/1 var(--ion-font-family); margin-right: 8px; }
+
+    .who { padding: 4px 16px 0; }
+
+    /* Capture: two big actions */
+    .capture { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 14px 16px 0; }
+    .capture ion-button { margin: 0; height: 76px; --border-radius: 14px; font-size: 15px; }
+    .capture ion-button.tinted { --background: rgba(var(--ion-color-primary-rgb), .12); --color: var(--ion-color-primary);
+      --background-activated: rgba(var(--ion-color-primary-rgb), .2); }
+    .capture .stack { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+    .capture ion-icon { font-size: 24px; }
+    .capture small { font-size: 11px; opacity: .7; font-weight: 400; }
+
+    ion-list-header { font-size: 20px; padding-top: 6px; }
+    ion-list.inset-tight { margin-top: 8px; margin-bottom: 8px; }
+    .foot { display: block; padding: 0 32px; font-size: 13px; color: var(--ion-color-medium); }
+
+    /* Thumbs: food-coloured placeholders */
+    ion-thumbnail { --size: 44px; --border-radius: 10px; }
+    .thumb { width: 100%; height: 100%; border-radius: 10px; }
+    .t-rice { background: radial-gradient(circle at 35% 40%, #fffdf3 0 26%, transparent 27%),
+      radial-gradient(circle at 68% 62%, #e9b86a 0 22%, transparent 23%),
+      radial-gradient(circle at 70% 30%, #7dbb5a 0 10%, transparent 11%), linear-gradient(135deg, #f3e5c4, #d9b77e); }
+    .t-laksa { background: radial-gradient(circle at 50% 50%, #f6a04d 0 40%, #d9591f 41% 60%, #8a3a17 61%); }
+    .t-toast { background: linear-gradient(160deg, #e7b36a 0 30%, #b87333 31% 36%, #e7b36a 37% 64%, #7b9a3a 65% 72%, #e7b36a 73%); }
+    .t-blur { filter: saturate(.6) blur(.4px); opacity: .85; }
+
+    ion-skeleton-text { width: 110px; height: 14px; border-radius: 6px; margin: 2px 0 4px; }
+    .ready-title { font-weight: 600; }
+    .kcal { color: var(--ion-color-medium); font-variant-numeric: tabular-nums; }
+
+    /* Review editor */
+    .name-input { --padding-start: 0; font-size: 22px; font-weight: 700; }
+    .totals { display: grid; grid-template-columns: 1.25fr repeat(4, 1fr); gap: 0; padding: 8px 0 10px; width: 100%; }
+    .totals div { text-align: center; border-left: .55px solid var(--ion-color-step-150, rgba(127,127,127,.3)); }
+    .totals div:first-child { border-left: 0; }
+    .totals b { display: block; font-size: 17px; font-variant-numeric: tabular-nums; }
+    .totals b.big { font-size: 20px; color: var(--ion-color-primary); }
+    .totals span { font-size: 11px; color: var(--ion-color-medium); text-transform: uppercase; letter-spacing: .04em; }
+
+    .row { --min-height: 44px; --padding-start: 16px; --inner-padding-end: 12px; }
+    .row ion-range { --bar-height: 4px; --knob-size: 24px; padding: 0 8px 0 0; }
+    .row .lbl { width: 62px; font-size: 15px; }
+    .row .wide { width: 86px; }
+    .row ion-note.mult { font-variant-numeric: tabular-nums; font-size: 15px; color: var(--ion-color-primary); min-width: 46px; text-align: right; }
+    .row ion-range { flex: 1 1 auto; }
+    .g { flex: 0 0 72px; width: 72px; max-width: 72px; min-height: 34px; --padding-start: 8px; --padding-end: 6px; text-align: right; font-size: 15px;
+      --background: rgba(127,127,127,.12); --border-radius: 8px; border-radius: 8px; }
+    .g [slot="end"] { color: var(--ion-color-medium); font-size: 13px; }
+
+    ion-accordion-group { margin-top: 0; }
+    ion-accordion [slot="content"] { background: var(--ion-item-background, var(--ion-background-color, #fff)); }
+    .portion { padding: 6px 16px 2px; font-size: 13px; color: var(--ion-color-medium); }
+    .rows ion-item { --background: transparent; }
+    .acts { display: flex; justify-content: flex-end; padding: 0 4px 4px; }
+    .acts ion-button { height: 44px; margin: 0; }
+    .item-head ion-note { font-variant-numeric: tabular-nums; }
+
+    .details { padding: 4px 16px 12px; font-size: 14px; color: var(--ion-color-step-600, #666); }
+    .details ul { margin: 6px 0 0; padding-left: 18px; }
+    .details li { margin: 2px 0; }
+
+    .save { padding: 4px 16px 24px; }
+    .save ion-button { margin: 6px 0 0; height: 50px; font-weight: 600; }
+
+    .page-empty { padding: 40px 24px; text-align: center; color: var(--ion-color-medium); }
+  </style>
+</head>
+<body>
+<ion-app>
+  <ion-tabs>
+    <ion-tab tab="log">
+      <div class="ion-page">
+        <ion-header translucent>
+          <ion-toolbar>
+            <ion-title>Fatties</ion-title>
+            <ion-buttons slot="end"><div class="me" aria-label="Logged in as Polar">P</div></ion-buttons>
+          </ion-toolbar>
+        </ion-header>
+
+        <ion-content fullscreen class="grouped">
+          <ion-header collapse="condense">
+            <ion-toolbar class="grouped-bar"><ion-title size="large">Fatties</ion-title></ion-toolbar>
+          </ion-header>
+
+          <div class="who">
+            <ion-segment value="polar" aria-label="Person">
+              <ion-segment-button value="polar"><ion-label><span class="dot p1"></span>Polar</ion-label></ion-segment-button>
+              <ion-segment-button value="partner"><ion-label><span class="dot p2"></span>Partner</ion-label></ion-segment-button>
+            </ion-segment>
+          </div>
+
+          <!-- Capture -->
+          <div class="capture">
+            <ion-button>
+              <span class="stack"><ion-icon name="camera"></ion-icon>Take photo</span>
+            </ion-button>
+            <ion-button class="tinted">
+              <span class="stack"><ion-icon name="images"></ion-icon>Upload from library<small>choose several</small></span>
+            </ion-button>
+          </div>
+          <ion-list inset class="inset-tight">
+            <ion-item>
+              <ion-select label="Meal" interface="action-sheet" value="lunch" placeholder="Pick one">
+                <ion-select-option value="breakfast">Breakfast</ion-select-option>
+                <ion-select-option value="lunch">Lunch</ion-select-option>
+                <ion-select-option value="dinner">Dinner</ion-select-option>
+                <ion-select-option value="snack">Snack</ion-select-option>
+                <ion-select-option value="drink">Drink</ion-select-option>
+                <ion-select-option value="supper">Supper</ion-select-option>
+              </ion-select>
+            </ion-item>
+            <ion-item>
+              <ion-input label="Note" placeholder="ate half, less rice, kopi siew dai" maxlength="500"></ion-input>
+            </ion-item>
+          </ion-list>
+          <ion-note class="foot">Photos upload straight away. Estimates run in the background, so you can keep going.</ion-note>
+
+          <!-- Pending -->
+          <ion-list-header>Pending</ion-list-header>
+          <ion-list inset class="inset-tight">
+            <ion-item>
+              <ion-thumbnail slot="start"><div class="thumb t-laksa t-blur"></div></ion-thumbnail>
+              <ion-label>
+                <ion-skeleton-text animated></ion-skeleton-text>
+                <p>Estimating… · lunch · 12:41</p>
+              </ion-label>
+              <ion-spinner slot="end" name="lines-sharp-small"></ion-spinner>
+            </ion-item>
+            <ion-item>
+              <ion-thumbnail slot="start"><div class="thumb t-rice"></div></ion-thumbnail>
+              <ion-label>
+                <h3 class="ready-title">Chicken rice</h3>
+                <p><span class="kcal">612 kcal</span> · lunch · 12:15</p>
+              </ion-label>
+              <ion-button slot="end" size="small" shape="round" href="#review">Review</ion-button>
+            </ion-item>
+            <ion-item>
+              <ion-thumbnail slot="start"><div class="thumb t-toast"></div></ion-thumbnail>
+              <ion-label>
+                <h3><ion-text color="danger">Couldn't estimate</ion-text></h3>
+                <p>breakfast · 08:02</p>
+              </ion-label>
+              <ion-buttons slot="end">
+                <ion-button color="primary">Retry</ion-button>
+                <ion-button color="danger">Discard</ion-button>
+              </ion-buttons>
+            </ion-item>
+          </ion-list>
+
+          <!-- Review -->
+          <ion-list-header id="review">Review</ion-list-header>
+          <ion-list inset class="inset-tight">
+            <ion-item lines="none">
+              <ion-thumbnail slot="start"><div class="thumb t-rice"></div></ion-thumbnail>
+              <ion-input class="name-input" aria-label="Meal name" value="Chicken rice"></ion-input>
+              <ion-icon slot="end" name="pencil" color="medium" size="small"></ion-icon>
+            </ion-item>
+            <ion-item>
+              <div class="totals" id="totals">
+                <div><b class="big" data-t="kcal">612</b><span>kcal</span></div>
+                <div><b data-t="carbs">78</b><span>carbs g</span></div>
+                <div><b data-t="protein">32</b><span>protein</span></div>
+                <div><b data-t="fat">18</b><span>fat g</span></div>
+                <div><b data-t="sugar">4</b><span>sugar g</span></div>
+              </div>
+            </ion-item>
+            <ion-item class="row" lines="none">
+              <ion-range id="whole" min="0" max="2" step="0.05" value="1" aria-label="Whole meal portion" label-placement="start">
+                <div slot="label" class="lbl wide">Whole meal</div>
+              </ion-range>
+              <ion-note slot="end" class="mult" id="whole-out">×1.00</ion-note>
+            </ion-item>
+          </ion-list>
+
+          <ion-accordion-group expand="inset" value="rice" id="items">
+            <ion-accordion value="chicken" data-kcal="240" data-carbs="2" data-protein="24" data-fat="15" data-sugar="0">
+              <ion-item slot="header" class="item-head">
+                <ion-label>Steamed chicken</ion-label>
+                <ion-note slot="end"><span data-k>240</span> kcal</ion-note>
+              </ion-item>
+              <div slot="content" class="item-body"></div>
+            </ion-accordion>
+            <ion-accordion value="rice" data-kcal="290" data-carbs="62" data-protein="6" data-fat="2" data-sugar="0" data-desc="1 plate · about 180g">
+              <ion-item slot="header" class="item-head">
+                <ion-label>Rice</ion-label>
+                <ion-note slot="end"><span data-k>290</span> kcal</ion-note>
+              </ion-item>
+              <div slot="content" class="item-body"></div>
+            </ion-accordion>
+            <ion-accordion value="soup" data-kcal="82" data-carbs="14" data-protein="2" data-fat="1" data-sugar="4">
+              <ion-item slot="header" class="item-head" lines="none">
+                <ion-label>Soup &amp; cucumber</ion-label>
+                <ion-note slot="end"><span data-k>82</span> kcal</ion-note>
+              </ion-item>
+              <div slot="content" class="item-body"></div>
+            </ion-accordion>
+          </ion-accordion-group>
+
+          <ion-list inset class="inset-tight">
+            <ion-item>
+              <ion-label>Eaten at</ion-label>
+              <ion-datetime-button datetime="eaten" slot="end"></ion-datetime-button>
+            </ion-item>
+          </ion-list>
+          <ion-modal keep-contents-mounted>
+            <ion-datetime id="eaten" value="2026-12-15T12:41:00" presentation="date-time"></ion-datetime>
+          </ion-modal>
+
+          <ion-accordion-group expand="inset">
+            <ion-accordion value="details">
+              <ion-item slot="header" lines="none">
+                <ion-icon name="information-circle-outline" slot="start" color="medium"></ion-icon>
+                <ion-label>Details</ion-label>
+                <ion-note slot="end">Medium confidence</ion-note>
+              </ion-item>
+              <div slot="content" class="details">
+                Confidence: medium (one clear plate, sauce hidden).
+                <ul>
+                  <li>Hawker-size plate, about 180g rice</li>
+                  <li>Steamed chicken with skin, about 120g</li>
+                  <li>Note "less rice" already applied</li>
+                </ul>
+              </div>
+            </ion-accordion>
+          </ion-accordion-group>
+
+          <div class="save">
+            <ion-button expand="block">Save for Polar</ion-button>
+            <ion-button expand="block" fill="clear" color="medium">Discard</ion-button>
+          </div>
+        </ion-content>
+      </div>
+    </ion-tab>
+
+    <ion-tab tab="track"><div class="ion-page"><ion-header><ion-toolbar><ion-title>Track</ion-title></ion-toolbar></ion-header><ion-content><p class="page-empty">Track view (not part of this mock)</p></ion-content></div></ion-tab>
+    <ion-tab tab="plan"><div class="ion-page"><ion-header><ion-toolbar><ion-title>Plan</ion-title></ion-toolbar></ion-header><ion-content><p class="page-empty">Plan view (not part of this mock)</p></ion-content></div></ion-tab>
+    <ion-tab tab="widget"><div class="ion-page"><ion-header><ion-toolbar><ion-title>Widget</ion-title></ion-toolbar></ion-header><ion-content><p class="page-empty">Widget view (not part of this mock)</p></ion-content></div></ion-tab>
+
+    <ion-tab-bar slot="bottom" selected-tab="log">
+      <ion-tab-button tab="log"><ion-icon name="camera"></ion-icon>Log</ion-tab-button>
+      <ion-tab-button tab="track"><ion-icon name="stats-chart"></ion-icon>Track</ion-tab-button>
+      <ion-tab-button tab="plan"><ion-icon name="flag"></ion-icon>Plan</ion-tab-button>
+      <ion-tab-button tab="widget"><ion-icon name="grid"></ion-icon>Widget</ion-tab-button>
+    </ion-tab-bar>
+  </ion-tabs>
+</ion-app>
+
+<script>
+  // Build each item's compact editor: portion line, then label | slider | grams rows.
+  const MACROS = [['carbs', 'Carbs'], ['protein', 'Protein'], ['fat', 'Fat'], ['sugar', 'Sugar']];
+  const items = [...document.querySelectorAll('#items ion-accordion')];
+  for (const acc of items) {
+    const d = acc.dataset;
+    const body = acc.querySelector('.item-body');
+    const rows = MACROS.map(([k, label]) => `
+      <ion-item class="row" lines="none">
+        <ion-range data-macro="${k}" min="0" max="${Math.max(10, d[k] * 3)}" step="1" value="${d[k]}" aria-label="${label}" label-placement="start">
+          <div slot="label" class="lbl">${label}</div>
+        </ion-range>
+        <ion-input slot="end" class="g" type="number" inputmode="decimal" aria-label="${label} grams" value="${d[k]}" data-macro="${k}"><span slot="end">g</span></ion-input>
+      </ion-item>`).join('');
+    body.innerHTML = `
+      <div class="portion">${d.desc || '1 portion · about 120g'}</div>
+      <ion-list lines="none" class="rows">
+        <ion-item class="row">
+          <ion-range data-portion min="0" max="2" step="0.05" value="1" aria-label="Portion" label-placement="start">
+            <div slot="label" class="lbl">Portion</div>
+          </ion-range>
+          <ion-note slot="end" class="mult">×1.00</ion-note>
+        </ion-item>
+        ${rows}
+      </ion-list>
+      <div class="acts">
+        <ion-button fill="clear" size="small" color="medium">Reset</ion-button>
+        <ion-button fill="clear" size="small" color="danger">Remove</ion-button>
+      </div>`;
+  }
+
+  const fmt = (x) => '×' + Number(x).toFixed(2);
+  const kcalOf = (m) => Math.round(m.carbs * 4 + m.protein * 4 + m.fat * 9);
+
+  function itemState(acc) {
+    const m = {};
+    for (const [k] of MACROS) m[k] = Number(acc.querySelector(`ion-input[data-macro="${k}"]`).value || 0);
+    return m;
+  }
+  function recalc() {
+    const whole = Number(document.getElementById('whole').value);
+    const sum = { kcal: 0, carbs: 0, protein: 0, fat: 0, sugar: 0 };
+    for (const acc of items) {
+      const m = itemState(acc);
+      // keep the AI kcal for untouched items; recompute from macros once edited
+      const k = acc.dataset.edited ? kcalOf(m) : Number(acc.dataset.kcal) * Number(acc.querySelector('[data-portion]').value);
+      acc.querySelector('[data-k]').textContent = Math.round(k);
+      sum.kcal += k; for (const [mk] of MACROS) sum[mk] += m[mk];
+    }
+    for (const [k, v] of Object.entries(sum)) document.querySelector(`[data-t="${k}"]`).textContent = Math.round(v * whole);
+  }
+
+  document.addEventListener('ionInput', (e) => {
+    const el = e.target;
+    const acc = el.closest('ion-accordion');
+    if (el.id === 'whole') { document.getElementById('whole-out').textContent = fmt(el.value); recalc(); return; }
+    if (!acc) return;
+    if (el.matches('[data-portion]')) {
+      el.closest('ion-item').querySelector('.mult').textContent = fmt(el.value);
+      delete acc.dataset.edited;
+      for (const [k] of MACROS) {
+        const v = Math.round(acc.dataset[k] * el.value);
+        acc.querySelector(`ion-range[data-macro="${k}"]`).value = v;
+        acc.querySelector(`ion-input[data-macro="${k}"]`).value = v;
+      }
+    } else if (el.dataset.macro) {
+      acc.dataset.edited = '1';
+      const twin = el.tagName === 'ION-RANGE' ? 'ion-input' : 'ion-range';
+      acc.querySelector(`${twin}[data-macro="${el.dataset.macro}"]`).value = Number(el.value || 0);
+    }
+    recalc();
+  });
+</script>
+</body>
+</html>
