@@ -39,6 +39,7 @@ class Settings:
     r2_secret_access_key: str | None = None
     public_url: str | None = None
     alert_command: str | None = None
+    foodid_path: Path | None = None
 
     @classmethod
     def load(cls, env_file: Path | None = ROOT / ".env") -> Settings:
@@ -46,6 +47,7 @@ class Settings:
         env = {**(read_env_file(env_file) if env_file else {}), **os.environ}
         people = [name.strip() for name in env.get("FATTIES_PEOPLE", "Polar,Partner").split(",") if name.strip()]
         db_path = Path(env.get("FATTIES_DB", "data/fatties.db"))
+        foodid_path = Path(env.get("FATTIES_FOODID", "data/sgfoodid.json")).expanduser()
         return cls(
             api_key=env.get("ANTHROPIC_API_KEY") or None,
             people=people or ["Polar", "Partner"],
@@ -62,4 +64,5 @@ class Settings:
             r2_secret_access_key=env.get("R2_SECRET_ACCESS_KEY"),
             public_url=env.get("FATTIES_PUBLIC_URL", "").rstrip("/") or None,
             alert_command=env.get("FATTIES_ALERT_COMMAND") or None,
+            foodid_path=foodid_path if foodid_path.is_absolute() else ROOT / foodid_path,
         )

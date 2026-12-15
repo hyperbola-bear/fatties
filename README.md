@@ -131,6 +131,7 @@ with R2 credentials configured to copy and verify existing photos before switchi
 | `FATTIES_PHOTO_STORAGE` | `local` | private `local` storage or Cloudflare `r2` |
 | `FATTIES_PHOTO_DIR` | beside the DB, `photos/` | local image/thumbnail directory |
 | `FATTIES_PUBLIC_URL` | request origin | canonical HTTPS origin for widget links |
+| `FATTIES_FOODID` | `data/sgfoodid.json` | SG FoodID data file; lookups are off without it |
 | `FATTIES_ALERT_COMMAND` | none | command that sends an alert; the text is added as its last argument, e.g. `hermes send --to telegram` |
 | `R2_ACCOUNT_ID`, `R2_BUCKET` | none | private Cloudflare R2 destination |
 | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | none | bucket-scoped R2 S3 credentials, server only |
@@ -182,31 +183,46 @@ One chicken rice photo on Claude Opus 5.5 at medium effort took about 17
 seconds and used about 3,300 input and 1,000 to 1,400 output tokens, roughly
 US$0.03 per photo.
 
-## Tests
+### Packaged and chain food
 
-```bash
-.venv/bin/pytest -q
-.venv/bin/ruff check .
-node --test tests/*.test.cjs
-```
+Branded food has published nutrition, so it isn't estimated. For packaged
+food and chain menu items (McDonald's, Starbucks, KOI, Old Chang Kee and so
+on), Claude copies a nutrition label it can read in the photo, or else
+searches the web for the product's own published nutrition: at most 3
+searches, located in Singapore. Hawker, kopitiam and home-cooked food is never
+searched on the web (see below). Items with published numbers show a "published"
+badge and their source on the review screen; the portion slider sets how many
+servings were eaten.
 
-The look comes from [daisyUI](https://daisyui.com) components with the theme in
-`fatties/static/style.css`. There is no build step: `fatties/static/daisyui.css`
-is a committed subset made by `python scripts/vendor_daisyui.py`; rerun it after
-adding a component to its list.
+A search costs US$0.01, and the pages it reads add about 15,000 input tokens.
+A Milo sachet lookup took 12 seconds and cost about US$0.09.
 
-For the optional isolated browser test (fake analysis, temporary data, no API spend):
+### Hawker and home-style food: SG FoodID
 
-```bash
-.venv/bin/python -m pip install -e '.[dev,ui]'
-.venv/bin/playwright install chromium
-FATTIES_UI_TESTS=1 .venv/bin/pytest -q tests/test_ui.py
-```
+[SG FoodID](https://pphtpc.hpb.gov.sg/web/sgfoodid) is the Health Promotion
+Board's database of about 2,700 foods eaten in Singapore, with nutrients per
+100 g and typical serving weights: roasted chicken rice (1 plate, 361 g),
+laksa, char kway teow, every kopi and teh variant, and so on. When its data
+file is present, Claude gets a `lookup_sg_foodid` tool and looks up every
+hawker dish, side and drink in one call before estimating. It picks the entry
+that matches the photo and scales it to the weight it sees; economy rice is
+looked up component by component, since SG FoodID has no entry for the plate.
+Items that used an entry show an "SG FoodID" badge and the entry's name. A
+dish with no fitting entry is estimated as before.
 
-The Scriptable tests simulate its documented native APIs. They verify cache,
-authentication failure, expiry and race behavior; they do not replace installing
-and checking the widget on an actual iPhone. iOS controls background refresh;
-the script requests a refresh after 15 minutes without promising that interval.
+The lookup runs in the app (`fatties/foodid.py`) and costs no search fee, but
+it adds one more round trip to Claude, which resends the photo: roughly 4,000
+more input tokens, about US$0.02 and a few seconds per photo.
+
+The data file is not in the repository: its terms of use are HPB's. Put it
+at `data/sgfoodid.json` (or set `FATTIES_FOODID`) on the server; without it,
+estimates work as before and the server log says lookups are off. The file is
+a JSON object whose `foods` list holds entries with `name`, `desc`, `per100`
+(`kcal`, `carbs_g`, `protein_g`, `fat_g`, `sugar_g`) and `servings`
+(`label`, `grams`). The copy in use was compiled by the MakanLens project
+(github.com/MajorPlanet/MakanLens, `data/sgfoodid.json`). It contains
+information from SG FoodID accessed on 2026-11-11 from the Health Promotion
+Board, provided as is.
 
 ## Not done yet
 

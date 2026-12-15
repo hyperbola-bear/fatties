@@ -181,7 +181,8 @@ def test_claude_analyzer_sends_image_schema_and_fallbacks():
     assert call["output_config"]["format"]["schema"] is OUTPUT_SCHEMA
     assert call["extra_body"] == {"fallbacks": "default"}
     assert result["totals"]["kcal"] == 300
-    assert result["usage"] == {"input_tokens": 10, "output_tokens": 20}
+    assert result["usage"] == {"input_tokens": 10, "output_tokens": 20, "web_searches": 0, "foodid_lookups": 0}
+    assert call["tools"][0]["type"] == "web_search_20260318" and call["tools"][0]["max_uses"] == 3
 
 
 @pytest.mark.parametrize("stop_reason", ["refusal", "max_tokens"])

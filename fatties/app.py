@@ -100,6 +100,7 @@ class Item(BaseModel):
     fat_g: float = Field(ge=0)
     sugar_g: float = Field(ge=0)
     confidence: str = "medium"
+    source: str = Field(default="", max_length=500)
 
 
 class NewMeal(BaseModel):
@@ -142,7 +143,8 @@ def create_app(settings: Settings, *, analyzer: Analyzer | None = None, store: S
     with photo_lock:
         cleanup_photos()
     analyzer = analyzer or make_analyzer(
-        settings.analyzer, api_key=settings.api_key, model=settings.model, effort=settings.effort
+        settings.analyzer, api_key=settings.api_key, model=settings.model, effort=settings.effort,
+        foodid_path=settings.foodid_path,
     )
     sessions = Sessions(store.session_secret())
     limiter = LoginLimiter()
@@ -327,7 +329,9 @@ def create_app(settings: Settings, *, analyzer: Analyzer | None = None, store: S
                     person_id=draft["person_id"], draft_id=draft_id, attempt=attempt, started_at=started,
                     seconds=seconds, model=result.get("model"), output_tokens=result.get("usage", {}).get("output_tokens"),
                 )
-                logger.info("Estimated draft %s in %.1fs (attempt %d)", draft_id, seconds, attempt)
+                usage = result.get("usage", {})
+                logger.info("Estimated draft %s in %.1fs (attempt %d, %s web searches, %s SG FoodID lookups)",
+                            draft_id, seconds, attempt, usage.get("web_searches", 0), usage.get("foodid_lookups", 0))
                 store.finish_draft(draft_id, result=result)
                 keywatch.record(True)
                 return
