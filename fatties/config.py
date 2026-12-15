@@ -38,6 +38,7 @@ class Settings:
     r2_access_key_id: str | None = None
     r2_secret_access_key: str | None = None
     public_url: str | None = None
+    alert_command: str | None = None
 
     @classmethod
     def load(cls, env_file: Path | None = ROOT / ".env") -> Settings:
@@ -60,4 +61,5 @@ class Settings:
             r2_access_key_id=env.get("R2_ACCESS_KEY_ID"),
             r2_secret_access_key=env.get("R2_SECRET_ACCESS_KEY"),
             public_url=env.get("FATTIES_PUBLIC_URL", "").rstrip("/") or None,
+            alert_command=env.get("FATTIES_ALERT_COMMAND") or None,
         )

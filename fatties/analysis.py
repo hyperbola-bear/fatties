@@ -147,14 +147,26 @@ def build_prompt(*, meal_type: str | None, note: str | None) -> str:
     )
 
 
-class AnalysisError(Exception):
-    """A photo could not be analyzed. ``retryable`` says whether trying again may help."""
+KEY_REFUSED = (
+    "Claude refused the server's API key, so estimates are paused. "
+    "This photo will be estimated automatically once the key is replaced."
+)
 
-    def __init__(self, message: str, *, retryable: bool = False, status: int = 502, retry_after: float | None = None):
+
+class AnalysisError(Exception):
+    """A photo could not be analyzed. ``retryable`` says whether trying again may help.
+
+    ``key_refused`` means the API key is missing or was rejected: nothing will
+    work until someone replaces it, so this is reported apart from other failures.
+    """
+
+    def __init__(self, message: str, *, retryable: bool = False, status: int = 502, retry_after: float | None = None,
+                 key_refused: bool = False):
         super().__init__(message)
         self.retryable = retryable
         self.status = status
         self.retry_after = retry_after  # seconds the API asked us to wait, when it said
+        self.key_refused = key_refused
 
 
 @dataclass
@@ -182,6 +194,10 @@ class Analyzer(Protocol):
 
     def analyze(self, photo: Photo, *, meal_type: str | None, note: str | None) -> dict[str, Any]: ...
 
+    def check_key(self) -> bool | None:
+        """True if the API key is accepted, False if refused, None if the check couldn't tell."""
+        ...
+
 
 class ClaudeAnalyzer:
     """One Messages API call with the photo as an image block and a strict JSON schema."""
@@ -195,11 +211,25 @@ class ClaudeAnalyzer:
     def _get_client(self) -> Any:
         if self._client is None:
             if not self._api_key:
-                raise AnalysisError("no Anthropic API key: set ANTHROPIC_API_KEY in .env", status=500)
+                raise AnalysisError("no Anthropic API key: set ANTHROPIC_API_KEY in .env", status=500, key_refused=True)
             import anthropic
 
             self._client = anthropic.Anthropic(api_key=self._api_key, max_retries=0, timeout=ATTEMPT_TIMEOUT_SECONDS)
         return self._client
+
+    def check_key(self) -> bool | None:
+        """List one model: free, and refused with 401 when the key is bad."""
+        import anthropic
+
+        try:
+            self._get_client().with_options(timeout=20).models.list(limit=1)
+        except AnalysisError:
+            return False  # no key set
+        except anthropic.AuthenticationError:
+            return False
+        except anthropic.APIError:
+            return None  # network trouble or an outage says nothing about the key
+        return True
 
     def analyze(self, photo: Photo, *, meal_type: str | None, note: str | None) -> dict[str, Any]:
         import anthropic
@@ -231,6 +261,8 @@ class ClaudeAnalyzer:
                 betas=["server-side-fallback-2026-07-01"],
                 extra_body={"fallbacks": "default"},
             )
+        except anthropic.AuthenticationError:
+            raise AnalysisError(KEY_REFUSED, key_refused=True) from None
         except anthropic.RateLimitError as exc:
             raise AnalysisError(
                 f"Claude is rate limited: {exc}", retryable=True, status=429, retry_after=_retry_after(exc.response)
@@ -277,6 +309,9 @@ class FakeAnalyzer:
 
     def __init__(self, delay: float = 0):
         self.delay = delay  # seconds, so the pending state is visible when trying the UI
+
+    def check_key(self) -> bool | None:
+        return True
 
     def analyze(self, photo: Photo, *, meal_type: str | None, note: str | None) -> dict[str, Any]:
         time.sleep(self.delay)

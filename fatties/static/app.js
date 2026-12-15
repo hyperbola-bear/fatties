@@ -628,8 +628,10 @@ async function loadDrafts() {
   clearTimeout(draftTimer);
   const request = ++draftRequest;
   try {
-    const drafts = await api("/api/drafts");
+    const [drafts, estimator] = await Promise.all([api("/api/drafts"), api("/api/estimator").catch(() => null)]);
     if (request !== draftRequest || state.me == null) return;
+    if (estimator) state.keyRefused = estimator.state === "refused";
+    $("key-notice").hidden = !state.keyRefused;
     const before = new Map(state.drafts.map((d) => [d.id, d]));
     state.drafts = drafts.map((d) => ({ ...d, previewURL: before.get(d.id)?.previewURL }));
     const finished = drafts.filter((d) => before.get(d.id)?.status === "analyzing" && d.status !== "analyzing");
@@ -638,6 +640,7 @@ async function loadDrafts() {
     renderPending();
   } catch (_) { /* Keep the last list; the next poll or visit tries again. */ }
   if (state.drafts.some((d) => d.status === "analyzing")) scheduleDraftPoll(3000);
+  else if (state.keyRefused) scheduleDraftPoll(60000);  // notice when waiting photos are retried after a fix
 }
 function scheduleDraftPoll(ms) { clearTimeout(draftTimer); draftTimer = setTimeout(loadDrafts, ms); }
 
@@ -905,7 +908,7 @@ function showLogin(detail) {
   for (const item of [...state.uploads, ...state.drafts]) if (item.previewURL) URL.revokeObjectURL(item.previewURL);
   state.me = null; state.people = []; state.estimate = null; state.drafts = []; state.uploads = [];
   for (const id of ["track-people", "track-compare", "target-people", "estimate", "meal-detail", "pending-list"]) $(id).replaceChildren();
-  $("pending").hidden = true; $("log-badge").hidden = true;
+  $("pending").hidden = true; $("log-badge").hidden = true; $("key-notice").hidden = true; state.keyRefused = false;
   $("widget-code").value = ""; $("widget-code-box").hidden = true;
   hideTip(); $("who").hidden = true; document.querySelector(".tabs").hidden = true; $("pending-count").textContent = "";
   for (const section of document.querySelectorAll(".view")) section.hidden = section.id !== "view-login";

@@ -131,6 +131,7 @@ with R2 credentials configured to copy and verify existing photos before switchi
 | `FATTIES_PHOTO_STORAGE` | `local` | private `local` storage or Cloudflare `r2` |
 | `FATTIES_PHOTO_DIR` | beside the DB, `photos/` | local image/thumbnail directory |
 | `FATTIES_PUBLIC_URL` | request origin | canonical HTTPS origin for widget links |
+| `FATTIES_ALERT_COMMAND` | none | command that sends an alert; the text is added as its last argument, e.g. `hermes send --to telegram` |
 | `R2_ACCOUNT_ID`, `R2_BUCKET` | none | private Cloudflare R2 destination |
 | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | none | bucket-scoped R2 S3 credentials, server only |
 
@@ -150,7 +151,25 @@ limit, overload, network) is retried after 2, 4, 8 and 16 seconds, or later if
 the API asks; after five attempts the photo shows as failed with Retry. Every
 attempt's time is recorded, and `fatties timings` (add `--days 7` for a shorter
 window) prints the median, 90th and 99th percentile and the failures, to check
-those numbers against real use. `fatties/analysis.py` sends one Messages API request with the photo as an
+those numbers against real use.
+
+### When the API key stops working
+
+The server checks that Claude accepts its API key when it starts and every
+6 hours, with a free call that lists one model. An estimate that Claude
+refuses counts too. While the key is refused:
+
+- the Log page shows "Estimates are paused"; photos still upload and wait
+  under Pending, marked as waiting for the key;
+- `FATTIES_ALERT_COMMAND` is run once when it breaks, once a day while it stays
+  broken, and once when it works again. Without it, the alert only goes to the
+  server log.
+
+After you put a new key in `.env` and restart, the startup check sees it work
+and the waiting photos are estimated automatically. `fatties check-key` checks
+the key by hand; add `--test-alert` to send a test message.
+
+`fatties/analysis.py` sends one Messages API request with the photo as an
 image block and a strict JSON schema under `output_config.format`. The prompt
 and schema come from the `meal_photo_analysis` workflow in my-harness, with
 calories added per item. The app then cleans the answer: negative numbers

@@ -22,9 +22,10 @@ import re
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from datetime import date, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
@@ -34,9 +35,10 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
-from .analysis import MEAL_TYPES, AnalysisError, Analyzer, check_photo, make_analyzer, validate_analysis
+from .analysis import KEY_REFUSED, MEAL_TYPES, AnalysisError, Analyzer, check_photo, make_analyzer, validate_analysis
 from .auth import COOKIE, SESSION_SECONDS, LoginLimiter, Sessions, fingerprint, hash_password, verify_password
 from .config import Settings
+from .keywatch import CHECK_SECONDS, KeyWatch, send_alert
 from .photos import PhotoError, PhotoStorage, make_photo_storage, prepare_photo
 from .store import Store
 from .summary import day_summary, period_summary, week_summary
@@ -115,7 +117,8 @@ class NewMeal(BaseModel):
 
 
 def create_app(settings: Settings, *, analyzer: Analyzer | None = None, store: Store | None = None,
-               photo_storage: PhotoStorage | None = None, retry_delays: tuple[float, ...] = RETRY_DELAYS) -> FastAPI:
+               photo_storage: PhotoStorage | None = None, retry_delays: tuple[float, ...] = RETRY_DELAYS,
+               key_check_seconds: float | None = CHECK_SECONDS, alert: Callable[[str], Any] | None = None) -> FastAPI:
     tz = ZoneInfo(settings.timezone)
     store = store or Store(settings.db_path)
     store.ensure_people(settings.people)
@@ -310,6 +313,9 @@ def create_app(settings: Settings, *, analyzer: Analyzer | None = None, store: S
                 result = analyzer.analyze(photo, meal_type=draft["meal_type"], note=draft["note"])
             except AnalysisError as exc:
                 error, retryable, wait = str(exc), exc.retryable, exc.retry_after
+                if exc.key_refused:
+                    error = KEY_REFUSED  # one wording, so these are found again when the key works
+                    keywatch.record(False)
             except PhotoError:
                 error, retryable = "The photo could not be read from storage. Try again.", True
             except Exception:
@@ -323,6 +329,7 @@ def create_app(settings: Settings, *, analyzer: Analyzer | None = None, store: S
                 )
                 logger.info("Estimated draft %s in %.1fs (attempt %d)", draft_id, seconds, attempt)
                 store.finish_draft(draft_id, result=result)
+                keywatch.record(True)
                 return
             seconds = time.monotonic() - clock
             store.log_analysis_attempt(person_id=draft["person_id"], draft_id=draft_id, attempt=attempt,
@@ -335,6 +342,33 @@ def create_app(settings: Settings, *, analyzer: Analyzer | None = None, store: S
             logger.info("Estimate attempt %d for draft %s failed after %.1fs (%s); retrying in %ss",
                         attempt, draft_id, seconds, error, delay)
             time.sleep(delay)
+
+    def retry_waiting() -> int:
+        """Estimate again every photo that failed only because the key was refused."""
+        ids = [draft_id for draft_id in store.failed_drafts(KEY_REFUSED) if store.retry_draft(draft_id)]
+        if ids:
+            threading.Thread(target=lambda: [analyze_draft(draft_id) for draft_id in ids], daemon=True).start()
+        return len(ids)
+
+    keywatch = KeyWatch(
+        store,
+        analyzer.check_key,
+        alert=alert or (lambda text: send_alert(settings.alert_command, text)),
+        waiting=lambda: len(store.failed_drafts(KEY_REFUSED)),
+        retry_waiting=retry_waiting,
+    )
+    app.state.keywatch = keywatch
+    stop_checks = threading.Event()
+    if key_check_seconds:
+        # Startup events run under uvicorn, not in a plain TestClient, so tests stay quiet.
+        app.router.on_startup.append(lambda: threading.Thread(
+            target=keywatch.run_every, args=(key_check_seconds, stop_checks), daemon=True, name="claude-key-check").start())
+        app.router.on_shutdown.append(stop_checks.set)
+
+    @app.get("/api/estimator")
+    def estimator() -> dict:
+        """Whether estimates can run; the Log page warns when the key is refused."""
+        return keywatch.public_state()
 
     @app.post("/api/drafts", status_code=202)
     async def add_draft(
@@ -650,6 +684,24 @@ def timings_command(argv: list[str]) -> None:
     print(timings_report(store.analysis_attempts(datetime.now().astimezone() - timedelta(days=args.days))))
 
 
+def check_key_command(argv: list[str]) -> None:
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="fatties check-key", description="Check that Claude accepts the API key.")
+    parser.add_argument("--test-alert", action="store_true", help="also send a test message with FATTIES_ALERT_COMMAND")
+    args = parser.parse_args(argv)
+    settings = Settings.load()
+    analyzer = make_analyzer(settings.analyzer, api_key=settings.api_key, model=settings.model, effort=settings.effort)
+    accepted = analyzer.check_key()
+    print({True: "Claude accepts the API key.", False: "Claude refused the API key.",
+           None: "Couldn't reach Claude to check the key; try again later."}[accepted])
+    if args.test_alert:
+        sent = send_alert(settings.alert_command, "Fatties: test alert. Key problems will be reported here.")
+        print("Test alert sent." if sent else "The test alert was not sent; see the warning above.")
+    if accepted is False:
+        raise SystemExit(1)
+
+
 def main(argv: list[str] | None = None) -> None:
     import argparse
     import sys
@@ -659,6 +711,8 @@ def main(argv: list[str] | None = None) -> None:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["set-password"]:
         return set_password_command(argv[1:])
+    if argv[:1] == ["check-key"]:
+        return check_key_command(argv[1:])
     if argv[:1] == ["timings"]:
         return timings_command(argv[1:])
     if argv[:1] == ["migrate-photos-to-r2"]:
