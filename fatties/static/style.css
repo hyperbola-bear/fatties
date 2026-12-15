@@ -144,6 +144,12 @@ main { max-width: 980px; margin: 0 auto; padding: 8px 12px calc(96px + env(safe-
 .plan-result:empty { display: none; }
 
 /* ---------- log: capture ---------- */
+.notice {
+  display: grid; gap: 2px; padding: 12px 14px; border-radius: var(--radius-box); font-size: 14px;
+  background: color-mix(in oklab, var(--color-warning) 22%, var(--color-base-100));
+  border: 1px solid color-mix(in oklab, var(--color-warning) 55%, transparent);
+}
+.notice strong { font-weight: 800; }
 .upload-button {
   height: auto; min-height: 76px; justify-content: center; gap: 12px; border-radius: var(--radius-box);
   font-size: 19px; font-weight: 900; text-align: left;

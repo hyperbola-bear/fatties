@@ -370,6 +370,7 @@ def test_sessions_reject_tampering_and_expiry():
         ("get", "/api/config"),
         ("post", "/api/drafts"),
         ("get", "/api/drafts"),
+        ("get", "/api/estimator"),
         ("delete", "/api/drafts/1"),
         ("get", "/api/drafts/1/photo"),
         ("post", "/api/meals"),

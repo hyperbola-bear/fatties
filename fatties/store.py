@@ -187,6 +187,15 @@ class Store:
             )
         return self.db.execute("SELECT value FROM settings WHERE key = 'session_secret'").fetchone()["value"]
 
+    @locked
+    def setting(self, key: str) -> str | None:
+        row = self.db.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+        return row["value"] if row else None
+
+    def set_setting(self, key: str, value: str) -> None:
+        with self.lock, self.db:
+            self.db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, value))
+
     def save_plan(self, person_id: int, starts_on: date, targets: dict[str, float], details: dict[str, Any]) -> None:
         """Start a plan on starts_on. A second save on the same day replaces the first."""
         with self.lock, self.db:
@@ -338,6 +347,12 @@ class Store:
                 "UPDATE drafts SET status = ?, result_json = ?, error = ? WHERE id = ? AND status = 'analyzing'",
                 ("failed" if result is None else "ready", None if result is None else json.dumps(result), error, draft_id),
             )
+
+    @locked
+    def failed_drafts(self, error: str) -> list[int]:
+        """Ids of drafts whose estimate failed with exactly this error."""
+        rows = self.db.execute("SELECT id FROM drafts WHERE status = 'failed' AND error = ? ORDER BY id", (error,))
+        return [row["id"] for row in rows]
 
     def log_analysis_attempt(
         self,

@@ -37,6 +37,10 @@
     </section>
 
     <section id="view-log" class="view" hidden>
+      <div class="notice" id="key-notice" role="alert" hidden>
+        <strong>Estimates are paused</strong>
+        <span>Claude refused the server's API key. Photos still upload and wait under Pending, and they're estimated automatically once the key is replaced.</span>
+      </div>
       <form id="photo-form" class="card panel capture" onsubmit="return false">
         <div class="card-body">
           <label class="btn btn-primary upload-button">
