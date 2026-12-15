@@ -770,6 +770,9 @@ function renderEstimate() {
   $("estimate").replaceChildren(est.panel);
   updateEstimate();
 }
+function webHost(text) {
+  try { const url = new URL(text); return /^https?:$/.test(url.protocol) ? url.hostname : null; } catch { return null; }
+}
 function itemRow(entry) {
   const index = state.estimate.items.indexOf(entry);
   const ui = { macros: {} }; entry.ui = ui;
@@ -791,9 +794,20 @@ function itemRow(entry) {
     return sliderRow(n.label, range, el("label", { class: "input grams" }, number, "g"));
   });
   ui.remove = el("button", { type: "button", class: "btn btn-ghost btn-sm danger", onclick: () => { entry.removed = !entry.removed; updateEstimate(); } }, "Remove");
+  // Numbers from a label, the maker's own data or SG FoodID say where they came from.
+  const source = entry.base.source || "";
+  const foodid = /^SG FoodID\b/i.test(source);
+  const sourceText = !source ? null : foodid
+    ? el("p", { class: "source-text" }, `HPB's ${source.replace(/^SG FoodID\s*:?\s*/i, "SG FoodID: ")}, scaled to the portion`)
+    : el("p", { class: "source-text" }, "Nutrition from ",
+      webHost(source) ? el("a", { class: "link", href: source, target: "_blank", rel: "noopener noreferrer" }, webHost(source)) : source);
+  const badge = !source ? null : foodid
+    ? el("span", { class: "badge badge-xs badge-soft badge-info published" }, "SG FoodID")
+    : el("span", { class: "badge badge-xs badge-soft badge-success published" }, "published");
   ui.node = el("details", { class: "item collapse collapse-arrow" },
-    el("summary", { class: "collapse-title" }, el("span", { class: "item-title" }, el("span", { class: "name" }, entry.base.name), ui.summary), ui.energy),
-    el("div", { class: "collapse-content" }, ui.description, sliderRow("Portion", ui.portion.range, ui.portion.output), rows,
+    el("summary", { class: "collapse-title" }, el("span", { class: "item-title" }, el("span", { class: "name-row" }, el("span", { class: "name" }, entry.base.name),
+      badge), ui.summary), ui.energy),
+    el("div", { class: "collapse-content" }, ui.description, sourceText, sliderRow("Portion", ui.portion.range, ui.portion.output), rows,
       el("div", { class: "item-actions" }, ui.remove,
         el("button", { type: "button", class: "btn btn-ghost btn-sm", onclick: () => { FattiesAdjustments.reset(entry); updateEstimate(); } }, "Reset"))));
   return ui.node;
